@@ -61,6 +61,17 @@
       ]
     }
   },
+  "alcove": {
+    "protocol": 1,
+    "host": ">=0.1.0 <0.2.0",
+    "capabilities": [],
+    "profiles": [
+      "personal"
+    ],
+    "previews": [
+      ".docx"
+    ]
+  },
   "dependencies": {},
   "publishConfig": {
     "access": "public"

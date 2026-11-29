@@ -307,6 +307,55 @@ export class Dsh {
     if (asked.length) stderr += '\n[e2e] dsh asked the client: ' + asked.join(', ')
     return { stderr, err }
   }
+
+  // start runs dsh on its SDK protocol in cwd and keeps it running, as
+  // Alcove keeps a workspace's runtime: prompt sends one message to a
+  // Session and waits for its turn; stop shuts dsh down.
+  async start (profile, cwd, model, cleanup, env = {}) {
+    const [cmd, ...rest] = this.argv('--profile', profile)
+    const child = spawn(cmd, rest, {
+      cwd,
+      env: { ...process.env, ...this.env, DEEPSEEK_API_KEY: 'sk-quire-e2e', DEEPSEEK_BASE_URL: model.url, ...env },
+      stdio: ['pipe', 'pipe', 'pipe']
+    })
+    let stderr = ''
+    child.stderr.on('data', (d) => { stderr += d })
+    const exited = new Promise((resolve) => child.on('close', resolve))
+    const failed = await new Promise((resolve) => {
+      child.on('spawn', () => resolve(null))
+      child.on('error', resolve)
+    })
+    if (failed) throw failed
+    const conn = new RpcConn(child.stdout, child.stdin, (method) => {
+      throw Object.assign(new Error(`the e2e client has no ${method}`), { code: -32601 })
+    })
+    let stopped = false
+    const stop = async () => {
+      if (stopped) return
+      stopped = true
+      await conn.call('shutdown', null, Date.now() + 5000).catch(() => {})
+      const timer = setTimeout(() => child.kill('SIGKILL'), 8000)
+      await exited
+      clearTimeout(timer)
+    }
+    cleanup.add(stop)
+    try {
+      await conn.call('initialize', { cwd, provider: 'deepseek-official', model: 'deepseek-flash' }, Date.now() + 2 * 60 * 1000)
+    } catch (err) {
+      await stop()
+      throw new Error(`${err.message}\n${tail(stderr, 20)}`)
+    }
+    return {
+      pid: child.pid,
+      stderr: () => stderr,
+      stop,
+      async prompt (sessionId, text) {
+        const deadline = Date.now() + 4 * 60 * 1000
+        await conn.call('session/prompt', { sessionId, contentBlocks: [{ type: 'text', text }] }, deadline)
+        await conn.call('session/wait', { sessionId }, deadline)
+      }
+    }
+  }
 }
 
 // ----------------------------------------------------------- fake model
@@ -462,12 +511,12 @@ export async function waitFile (file, part, ...conds) {
 
 // ------------------------------------------------------------- writers
 
-// chart writes a small bar chart PNG for the documents to embed.
-export function chart (file) {
+// chart writes a small bar chart PNG for the documents to embed; bars are
+// [height, [r, g, b]], three of them.
+export function chart (file, bars = [[60, [0x44, 0x72, 0xc4]], [95, [0x44, 0x72, 0xc4]], [130, [0xed, 0x7d, 0x31]]]) {
   const W = 320
   const H = 180
   const px = Buffer.alloc(W * H * 4, 0xff)
-  const bars = [[60, [0x44, 0x72, 0xc4]], [95, [0x44, 0x72, 0xc4]], [130, [0xed, 0x7d, 0x31]]]
   bars.forEach(([h, c], i) => {
     for (let y = 170 - h; y < 170; y++) {
       for (let x = 40 + i * 90; x < 100 + i * 90; x++) {
@@ -500,7 +549,11 @@ export function chart (file) {
 // packPlugin packs ../plugin as npm would publish it (package/…), without
 // local tarballs, and returns the .tgz path.
 export function packPlugin (work) {
-  const dir = path.join(ROOT, 'plugin')
+  return packDir(path.join(ROOT, 'plugin'), path.join(work, 'plugin.tgz'))
+}
+
+// packDir packs a package folder into the .tgz at out.
+export function packDir (dir, out) {
   const blocks = []
   const walk = (rel) => {
     for (const d of fs.readdirSync(path.join(dir, rel), { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : 1)) {
@@ -511,7 +564,6 @@ export function packPlugin (work) {
   }
   walk('')
   blocks.push(Buffer.alloc(1024))
-  const out = path.join(work, 'plugin.tgz')
   fs.writeFileSync(out, zlib.gzipSync(Buffer.concat(blocks)))
   return out
 }

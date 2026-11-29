@@ -1324,7 +1324,7 @@ function uiRuns (m, p) {
             const rid = blip?.attrs['r:embed'] ?? blip?.attrs['r:id']
             const part = rid ? m.pkg.rel(m.main, rid)?.part : undefined
             const ext = descendants(x, 'wp:extent')[0]
-            out.push({ t: 'img', n: pic++, src: part && m.pkg.has(part) ? dataUri(m.pkg, part) : undefined, w: ext ? Math.round(+ext.attrs.cx / EMU_PER_PX) : 0, h: ext ? Math.round(+ext.attrs.cy / EMU_PER_PX) : 0, ...wrapOf(x) })
+            out.push({ t: 'img', n: pic++, src: part && m.pkg.has(part) ? (m.imageSrc ? m.imageSrc(part, m.pkg.get(part)) : dataUri(m.pkg, part)) : undefined, w: ext ? Math.round(+ext.attrs.cx / EMU_PER_PX) : 0, h: ext ? Math.round(+ext.attrs.cy / EMU_PER_PX) : 0, ...wrapOf(x) })
           }
         }
         flush()
@@ -1379,9 +1379,13 @@ function indentOf (p) {
   return Object.keys(out).length ? out : undefined
 }
 
-export function docxUiModel (buf) {
+// opts.imageSrc(part, bytes), when given, names each picture of the body
+// by an address (or undefined for none) instead of carrying the whole
+// picture inline as a data: URI.
+export function docxUiModel (buf, opts = {}) {
   const pkg = Package.fromBuffer(buf)
   const m = new Model(pkg)
+  m.imageSrc = opts.imageSrc
   const tocOwners = new Set(tocBlocks(m).map((x) => child(x, 'w:sdtContent')))
   const counters = new Map()
   const numbering = {}

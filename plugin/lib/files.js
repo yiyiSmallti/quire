@@ -11,7 +11,7 @@ const MAX_IMAGE = 20 * 1024 * 1024
 
 // real resolves symlinks in p's longest existing prefix (macOS /tmp is
 // /private/tmp), so paths compare the way the OS sees them.
-function real (p) {
+export function real (p) {
   let head = path.resolve(p)
   const rest = []
   for (;;) {
