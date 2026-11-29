@@ -96,10 +96,11 @@ dsh plugin --profile <profile> add plugin/precinct-quire-0.1.2.tgz
 
 | 部分 | 位置 | 说明 |
 | --- | --- | --- |
-| dsh bundle | `plugin/lib/` | 工具注册（`index.js`）、路径与原子写（`files.js`）、预览页（`render.js`）；自带 zip（`zip.js`）与保真 XML（`xml.js`）、OPC 包模型（`pkg.js`）、Markdown 子集（`md.js`）、三种格式（`docx.js`、`xlsx.js`、`pptx.js`）和公式求值器（`formula.js`） |
+| dsh bundle | `plugin/lib/` | 工具注册（`index.js`）、路径与原子写（`files.js`）、预览页（`render.js`）；自带 zip（`zip.js`）与保真 XML（`xml.js`）、OPC 包模型（`pkg.js`）、Markdown 子集（`md.js`）、三种格式（`docx.js`、`xlsx.js`、`pptx.js`）、公式求值器（`formula.js`）、自动编号的文字（`listnum.js`）和符号字体的字符表（`symbol.js`） |
+| 给别的插件用的 Word 引擎 | `docs/engine-failure-modes.md` | `docx.js` 只吃字节，别的插件可以把它和它引用的文件拷进自己的包来读、改 Word；这一页写怎么调、可能怎么错、哪条测试拦它 |
 | 插件包 `@precinct/quire` | `plugin/package.json` | `dsh.bundle.patch` 把 bundle 装进 profile，`dsh.client` 声明 web 客户端模块 |
 | 网页编辑器 | `plugin/lib/client.js`、`plugin/lib/ui-host.js` | `dsh.client` 声明的 web 客户端模块，接管侧边栏的文档预览；Host 侧在 Connection 的 `/api/quire/open\|save\|undo\|redo\|print` 上读写文件 |
-| 端到端测试 | `e2e/` | `run.mjs` 入口，`vanilla.mjs`、`web.mjs` 两组用例，`gen/` 生成测试文件，报告写在 `e2e/report/`；`shots.mjs` 拍 README 截图到 `docs/images/` |
+| 端到端测试 | `e2e/` | `run.mjs` 入口，`vanilla.mjs`、`web.mjs`、`engine.mjs` 三组用例，`gen/` 生成测试文件，`probe/` 是 `engine` 用的探针插件，报告写在 `e2e/report/`；`shots.mjs` 拍 README 截图到 `docs/images/` |
 | 市场索引 | `market/index.json` | dsh 插件市场索引 |
 
 ## 测试
@@ -110,7 +111,7 @@ dsh plugin --profile <profile> add plugin/precinct-quire-0.1.2.tgz
 node e2e/run.mjs
 ```
 
-只跑一组时加 `vanilla` 或 `web`。报告、生成的文件、预览页和截图写在 `e2e/report/`（`quire-e2e.md`）。
+只跑一组时加 `vanilla`、`web` 或 `engine`。报告、生成的文件、预览页和截图写在 `e2e/report/`（`quire-e2e.md`）。
 
 - **vanilla**：真实 dsh（sdk 模板 + 本包），假模型在一个回合里新建、读回、编辑三种文件，改一份别的程序写的 .docx，给表格插行加图表、给文档加批注、处理别人的修订、改 SmartArt 和组合里的文字，导出预览，并验证沙箱、错误提示；生成的文件再交给不经本插件的读者核对（textutil、Quick Look、unzip，装了的话还有 python-docx / openpyxl）。
 - **web**：真实 dsh web（web 模板 + 本包），无头 Chrome 像人一样在侧边栏里编辑三种文件，每一步解开磁盘上的文件核对：
@@ -119,6 +120,7 @@ node e2e/run.mjs
   - 演示：改标题、拖动形状、改备注、新建幻灯片、插入并填色形状、⌘D 复制、组合、动画与切换（含强调、退出）、母版、放映翻页、弹窗被拦时的观众画面；SmartArt 节点、表格行列、组合里的文字。
   - 标注：在三种文件上框选标注，核对截图、默认收起的标注胶囊与编辑器里的标记，展开后改写、移除卡片再发送一条消息，核对模型在同一轮收到附带的标注和截图。
   - 大文件：2 万行公式表格（含 71 个函数核对）、长文档（导航窗格跳转与折叠）、120 页演示文稿的打开、编辑与用时。
+- **engine**：真实 dsh（sdk 模板 + 本包 + 一个带着引擎文件拷贝的探针插件），假模型让探针像别的插件那样直接调 Word 引擎：读出自动编号、符号字体、分节和书签，在一块或一格里按位置替换，整格写入，建书签，删一段范围并收拾分节，按文档的样式插表格，复制表格行，按版心插图、换图。每条断言对应 `docs/engine-failure-modes.md` 里的一种失败方式；默认输出拿上一版引擎的结果（`e2e/gen/golden/`）逐字比。
 
 README 的截图用 `node e2e/shots.mjs` 重拍：示例工作区由 `e2e/gen/demo.mjs` 生成，图写到 `docs/images/`。
 

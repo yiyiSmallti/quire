@@ -5,16 +5,19 @@
 //   - vanilla: real dsh with the plugin package; a fake model calls every
 //     Agent tool, and readers other than quire check the files.
 //   - web: dsh web with the plugin, driven by a headless Chrome.
+//   - engine: real dsh with the plugin and a second package that carries a
+//     copy of the Word engine and calls it, as a plugin built on it does.
 //
-// node e2e/run.mjs [vanilla] [web]   (no argument runs both)
+// node e2e/run.mjs [vanilla] [web] [engine]   (no argument runs all)
 // Needs node and dsh (on PATH, or QUIRE_E2E_DSH: an executable or bin.js,
 // run with QUIRE_E2E_NODE); the web run also Chrome or Edge
 // (QUIRE_E2E_CHROME).
 import { Report } from './harness.mjs'
 import { vanilla } from './vanilla.mjs'
 import { web } from './web.mjs'
+import { engine } from './engine.mjs'
 
-const suites = { vanilla, web }
+const suites = { vanilla, web, engine }
 const pick = process.argv.slice(2)
 for (const name of pick) {
   if (!suites[name]) {

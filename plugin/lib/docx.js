@@ -4,6 +4,8 @@ import { Package, NS, REL, dataUri } from './pkg.js'
 import { el, text, doc, child, children, descendants, path as xpath, textContent, remove, clone, insertOrdered, isEl } from './xml.js'
 import { parseMarkdown } from './md.js'
 import { imageInfo, EMU_PER_PX, EMU_PER_CM } from './image.js'
+import { symbolText, symbolOf, isSymbolFont } from './symbol.js'
+import { ListNumbers } from './listnum.js'
 
 const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
 const CT_DOC = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml'
@@ -318,13 +320,15 @@ class Writer {
     this.listOffset = Date.now() % 100000 // keeps Markdown list ids from colliding across edits
   }
 
-  async blocks (markdown) {
+  // opt.tableStyle names a table style of the document for the tables in
+  // the Markdown, in place of Quire's own look.
+  async blocks (markdown, opt) {
     const out = []
-    for (const b of parseMarkdown(markdown)) out.push(...await this.block(b))
+    for (const b of parseMarkdown(markdown)) out.push(...await this.block(b, opt))
     return out
   }
 
-  async block (b) {
+  async block (b, opt) {
     const s = this.styles
     switch (b.type) {
       case 'heading':
@@ -354,7 +358,7 @@ class Writer {
       case 'image':
         return [this.para(null, [await this.picture(b.src, b.alt)], 'center')]
       case 'table':
-        return [await this.table(b)]
+        return [await this.table(b, opt?.tableStyle)]
     }
     return []
   }
@@ -387,16 +391,11 @@ class Writer {
     return out
   }
 
-  async picture (src, alt) {
-    const data = await this.io.loadImage(src)
-    const info = imageInfo(data)
-    if (!info) throw new Error(`"${src}" is not a PNG, JPEG or GIF image`)
-    const media = this.pkg.addMedia('word/media', info.ext, data)
-    const rid = this.pkg.addRel(this.main, NS.image, media)
-    let cx = info.width * EMU_PER_PX
-    let cy = info.height * EMU_PER_PX
-    const max = 16 * EMU_PER_CM
-    if (cx > max) { cy = Math.round(cy * max / cx); cx = max }
+  // size (see pictureSize) asks for a width and bounds the picture; with
+  // none it keeps its natural size, 16 cm wide at most.
+  async picture (src, alt, size) {
+    const { media, rid, info } = await loadPicture(this.pkg, this.main, this.io, src)
+    const { cx, cy } = pictureSize(info, size)
     const id = String(++this.docPr)
     return el('w:r', {}, [el('w:drawing', {}, [el('wp:inline', { distT: '0', distB: '0', distL: '0', distR: '0' }, [
       el('wp:extent', { cx: String(cx), cy: String(cy) }),
@@ -414,7 +413,11 @@ class Writer {
     ])])])
   }
 
-  async table (b) {
+  // style names a table style of the document (its id or its name): the
+  // table then looks like the document's own tables, without the borders,
+  // header shading and bold Quire otherwise writes into it.
+  async table (b, style) {
+    const own = style ? tableStyleId(this.pkg, this.main, style) : undefined
     const cols = Math.max(...b.rows.map((r) => r.length))
     const width = Math.floor(9026 / cols)
     const rows = []
@@ -423,7 +426,7 @@ class Writer {
       for (let c = 0; c < cols; c++) {
         // The header row is bold and shaded directly too, for renderers
         // that ignore table styles.
-        const head = r === 0 && b.header !== false
+        const head = r === 0 && b.header !== false && !own
         const runs = await this.runs(b.rows[r][c] ?? [], head ? [el('w:b'), el('w:bCs')] : [])
         const p = this.para(null, runs, b.align?.[c] && b.align[c] !== 'left' ? b.align[c] : undefined)
         const tcPr = el('w:tcPr', {}, [el('w:tcW', { 'w:w': String(width), 'w:type': 'dxa' }), head ? el('w:shd', { 'w:val': 'clear', 'w:color': 'auto', 'w:fill': 'D9E2F3' }) : null])
@@ -432,8 +435,8 @@ class Writer {
       rows.push(el('w:tr', {}, [r === 0 && b.header !== false ? el('w:trPr', {}, [el('w:tblHeader')]) : null, ...cells]))
     }
     return el('w:tbl', {}, [
-      el('w:tblPr', {}, [v('w:tblStyle', this.styles.table), el('w:tblW', { 'w:w': '5000', 'w:type': 'pct' }),
-        el('w:tblBorders', {}, ['w:top', 'w:left', 'w:bottom', 'w:right', 'w:insideH', 'w:insideV'].map((side) => el(side, { 'w:val': 'single', 'w:sz': '4', 'w:space': '0', 'w:color': 'BFBFBF' }))),
+      el('w:tblPr', {}, [v('w:tblStyle', own ?? this.styles.table), el('w:tblW', { 'w:w': '5000', 'w:type': 'pct' }),
+        own ? null : el('w:tblBorders', {}, ['w:top', 'w:left', 'w:bottom', 'w:right', 'w:insideH', 'w:insideV'].map((side) => el(side, { 'w:val': 'single', 'w:sz': '4', 'w:space': '0', 'w:color': 'BFBFBF' }))),
         el('w:tblLook', { 'w:val': '04A0', 'w:firstRow': '1', 'w:lastRow': '0', 'w:firstColumn': '0', 'w:lastColumn': '0', 'w:noHBand': '0', 'w:noVBand': '1' })]),
       el('w:tblGrid', {}, Array.from({ length: cols }, () => el('w:gridCol', { 'w:w': String(width) }))),
       ...rows
@@ -691,9 +694,14 @@ function cellsOf (tr) {
 
 const LIMIT = 16000
 
-export function readDocx (buf, { from = 1 } = {}) {
+// full: true reads for tools that work on the whole document rather than
+// for the editor's refs alone: automatic numbers as text, symbol fonts as
+// the characters they draw, everything a table cell holds, section and
+// page breaks, and the bookmarks.
+export function readDocx (buf, { from = 1, full = false } = {}) {
   const pkg = Package.fromBuffer(buf)
   const m = new Model(pkg)
+  const numbers = full ? numberAll(m) : undefined
   const np = m.blocks.filter((b) => b.kind === 'p').length
   const nt = m.blocks.length - np
   const images = descendants(m.body, (n) => n.name === 'w:drawing' || n.name === 'w:pict').length
@@ -716,7 +724,7 @@ export function readDocx (buf, { from = 1 } = {}) {
   const start = Math.max(1, from)
   for (let i = start - 1; i < m.blocks.length; i++) {
     const b = m.blocks[i]
-    const line = `[${b.ref}] ${m.blockText(b)}`
+    const line = `[${b.ref}] ${numbers ? fullBlockText(m, b, numbers) : m.blockText(b)}`
     if (size + line.length > LIMIT && lines.length) { next = i + 1; break }
     lines.push(line)
     size += line.length + 1
@@ -726,6 +734,7 @@ export function readDocx (buf, { from = 1 } = {}) {
   out += '\n' + (lines.length ? lines.join('\n') : '(the document has no text)')
   if (next) out += `\n\n[the document goes on: call office_read with from: ${next} for the next part]`
   if (start === 1) out += reviewNotes(m)
+  if (full && start === 1) out += bookmarkNotes(m)
   return out
 }
 
@@ -786,6 +795,7 @@ export async function editDocx (buf, edits, io) {
     if (gone.has(b.ref)) throw new Error(`edit ${op}: block ${ref} was already removed by an earlier edit in this call`)
     return b
   }
+  const shared = { m, io, gone, block, tails, W: W_ }
   const report = []
   for (const [k, e] of edits.entries()) {
     const op = e?.op
@@ -793,6 +803,7 @@ export async function editDocx (buf, edits, io) {
     switch (op) {
       case 'replace': {
         if (!e.find) throw new Error(`${where}: find is empty`)
+        if (isScoped(e)) { report.push(scopedReplace(shared, e, where)); break }
         const n = replaceInParts(pkg, docxTextParts(pkg, m.main), e.find, e.replace ?? '', !!e.all, where, wordRuns)
         report.push(`replaced ${n}×`)
         break
@@ -801,7 +812,7 @@ export async function editDocx (buf, edits, io) {
         const ref = e.after ?? e.before
         if (!ref) throw new Error(`${where}: give after or before (a block ref)`)
         const b = block(ref, op)
-        const nodes = await W_().blocks(e.markdown ?? '')
+        const nodes = await W_().blocks(e.markdown ?? '', e)
         if (e.after !== undefined) {
           const anchor = tails.get(b.ref) ?? b.node
           const i = b.owner.kids.indexOf(anchor)
@@ -814,7 +825,7 @@ export async function editDocx (buf, edits, io) {
         break
       }
       case 'append': {
-        const nodes = await W_().blocks(e.markdown ?? '')
+        const nodes = await W_().blocks(e.markdown ?? '', e)
         const body = m.body
         const last = body.kids[body.kids.length - 1]
         const at = last?.name === 'w:sectPr' ? body.kids.length - 1 : body.kids.length
@@ -824,7 +835,7 @@ export async function editDocx (buf, edits, io) {
       }
       case 'set': {
         const b = block(e.block, op)
-        const nodes = await W_().blocks(e.markdown ?? '')
+        const nodes = await W_().blocks(e.markdown ?? '', e)
         const sect = xpath(b.node, 'w:pPr', 'w:sectPr')
         if (sect) {
           // The paragraph ends a section: its section properties move to
@@ -841,6 +852,7 @@ export async function editDocx (buf, edits, io) {
         break
       }
       case 'delete': {
+        if (e.from !== undefined) { report.push(deleteRange(shared, e, where)); break }
         const refs = Array.isArray(e.blocks) ? e.blocks : [e.blocks ?? e.block]
         for (const r of refs) {
           const b = block(r, op)
@@ -862,7 +874,8 @@ export async function editDocx (buf, edits, io) {
         const cells = cellsOf(r)
         const tc = cells[(e.col ?? 0) - 1]
         if (!tc) throw new Error(`${where}: row ${e.row} of ${b.ref} has ${cells.length} cells (col starts at 1)`)
-        setCellText(tc, String(e.text ?? ''))
+        if (e.paras !== undefined) writeCell(tc, e.paras, where)
+        else setCellText(tc, String(e.text ?? ''))
         report.push(`set ${b.ref} row ${e.row} col ${e.col}`)
         break
       }
@@ -903,10 +916,14 @@ export async function editDocx (buf, edits, io) {
         report.push(`track changes ${e.on !== false ? 'on' : 'off'}`)
         break
       }
-      default:
-        throw new Error(`${where}: unknown op; use replace, insert, append, set, delete, cell, comment, reply, resolve, delete_comment, accept, reject or track`)
+      default: {
+        const done = await sharedOp(shared, e, where)
+        if (done === undefined) throw new Error(`${where}: unknown op; use replace, insert, append, set, delete, cell, comment, reply, resolve, delete_comment, accept, reject or track`)
+        report.push(done)
+      }
     }
   }
+  sweepPictures(shared)
   // Word wants a paragraph right before sectPr when the body ends with a table.
   const kids = m.body.kids.filter(isEl)
   if (kids.length >= 2 && kids[kids.length - 1].name === 'w:sectPr' && kids[kids.length - 2].name === 'w:tbl') {
@@ -1387,6 +1404,9 @@ export function docxUiModel (buf) {
   const numbering = {}
   const looks = {}
   const look = (id) => { const k = id ?? ''; if (!(k in looks)) looks[k] = styleLook(m, id); return k }
+  // A second argument { full: true } adds what tools reading the whole
+  // document need (see readDocx); without it the model is the editor's.
+  const numbers = arguments[1]?.full === true ? numberAll(m) : undefined
   const para = (b) => {
     const p = b.node
     const style = xpath(p, 'w:pPr', 'w:pStyle')?.attrs['w:val'] ?? null
@@ -1419,7 +1439,8 @@ export function docxUiModel (buf) {
       ...(paraBorder(p) ? { border: paraBorder(p) } : {}),
       ...(shd && /^[0-9A-F]{6}$/i.test(shd) ? { shade: shd.toUpperCase() } : {}),
       ...(dropCap ? { drop: dropCap } : {}),
-      ...(locked || toc !== undefined ? { locked: true } : {})
+      ...(locked || toc !== undefined ? { locked: true } : {}),
+      ...(numbers ? fullPara(m, p, numbers) : {})
     }
   }
   const table = (b) => {
@@ -1444,12 +1465,14 @@ export function docxUiModel (buf) {
           ...(rp.b !== undefined ? { b: rp.b } : {}),
           ...(rp.color ? { color: rp.color } : {}),
           ...(bordersOf(xpath(c.node, 'w:tcPr', 'w:tcBorders')) ? { bd: bordersOf(xpath(c.node, 'w:tcPr', 'w:tcBorders')) } : {}),
-          ...(descendants(c.node, (n) => LOCKED_CELL.has(n.name) || n.name === 'w:tbl' || n.name === 'w:drawing').length ? { locked: true } : {})
+          ...(descendants(c.node, (n) => LOCKED_CELL.has(n.name) || n.name === 'w:tbl' || n.name === 'w:drawing').length ? { locked: true } : {}),
+          ...(numbers ? { paras: fullCell(m, c.node, numbers) } : {})
         }
       })),
       widths: widths.every((w) => w > 0) ? widths.map((w) => Math.round(w / 15)) : undefined,
       borders: { ...tableStyleBorders(m, b.node), ...bordersOf(xpath(b.node, 'w:tblPr', 'w:tblBorders')) },
-      header: (() => { const l = xpath(b.node, 'w:tblPr', 'w:tblLook'); return !!(l && (l.attrs['w:firstRow'] === '1' || (parseInt(l.attrs['w:val'] ?? '0', 16) & 0x20))) })()
+      header: (() => { const l = xpath(b.node, 'w:tblPr', 'w:tblLook'); return !!(l && (l.attrs['w:firstRow'] === '1' || (parseInt(l.attrs['w:val'] ?? '0', 16) & 0x20))) })(),
+      ...(numbers ? { style: xpath(b.node, 'w:tblPr', 'w:tblStyle')?.attrs['w:val'], rowsInControls: allRows(b.node).length - children(b.node, 'w:tr').length } : {})
     }
   }
   const blocks = m.blocks.map((b) => (b.kind === 'p' ? para(b) : table(b)))
@@ -1485,7 +1508,8 @@ export function docxUiModel (buf) {
     notes: readNotes(m),
     track: trackOn(m),
     revs: readRevisions(m),
-    toc: tocBlocks(m).length > 0 || descendants(m.body, (n) => n.name === 'w:instrText' && /^\s*TOC\b/.test(textContent(n))).length > 0
+    toc: tocBlocks(m).length > 0 || descendants(m.body, (n) => n.name === 'w:instrText' && /^\s*TOC\b/.test(textContent(n))).length > 0,
+    ...(numbers ? { bookmarks: bookmarksOf(m), tableStyles: tableStylesOf(m) } : {})
   }
 }
 
@@ -1513,6 +1537,7 @@ export async function editDocxUi (buf, ops, io) {
   // Pictures are found by the block they came from, before any change.
   const maps = new Map(m.blocks.filter((b) => b.kind === 'p').map((b) => [b.ref, charMap(b.node)]))
   m.drawingsOf = (ref) => maps.get(String(ref))?.drawings
+  const shared = { m, io, gone, block, tails, W: W_ }
   let n = 0
   for (const [k, e] of ops.entries()) {
     const where = `ops[${k}] (${e?.op})`
@@ -1549,7 +1574,10 @@ export async function editDocxUi (buf, ops, io) {
         break
       }
       case 'delete': {
-        for (const r of Array.isArray(e.blocks) ? e.blocks : [e.block]) {
+        // A range (from, to) keeps the sections whole. With changes
+        // tracked the paragraphs stay in the file, and so do their sections.
+        if (e.from !== undefined && !tracking) { deleteRange(shared, e, where); break }
+        for (const r of e.from !== undefined ? rangeRefs(shared, e, where) : Array.isArray(e.blocks) ? e.blocks : [e.block]) {
           const b = block(r, where)
           if (tracking && b.kind === 'p') { trackDelete(m, b.node, { author: e.author }); gone.add(b.ref); continue }
           const sect = xpath(b.node, 'w:pPr', 'w:sectPr')
@@ -1564,7 +1592,8 @@ export async function editDocxUi (buf, ops, io) {
         if (b.kind !== 't') throw new Error(`${where}: ${b.ref} is not a table`)
         const tc = cellsOf(children(b.node, 'w:tr')[e.row - 1] ?? el('x'))[e.col - 1]
         if (!tc) throw new Error(`${where}: table ${b.ref} has no cell at row ${e.row}, column ${e.col}`)
-        setCellText(tc, String(e.text ?? ''))
+        if (e.paras !== undefined) writeCell(tc, e.paras, where)
+        else setCellText(tc, String(e.text ?? ''))
         break
       }
       case 'row': {
@@ -1577,7 +1606,7 @@ export async function editDocxUi (buf, ops, io) {
         } else {
           const copy = clone(tr)
           copy.kids = copy.kids.filter((x) => x.name !== 'w:trPr' || !child(x, 'w:tblHeader'))
-          for (const tc of cellsOf(copy)) { const vm = xpath(tc, 'w:tcPr', 'w:vMerge'); if (vm) remove(child(tc, 'w:tcPr'), vm); setCellText(tc, '') }
+          for (const tc of cellsOf(copy)) { const vm = xpath(tc, 'w:tcPr', 'w:vMerge'); if (vm) remove(child(tc, 'w:tcPr'), vm); if (e.keepFont) keepFont(tc); setCellText(tc, '') }
           b.node.kids.splice(b.node.kids.indexOf(tr) + (e.action === 'above' ? 0 : 1), 0, copy)
         }
         break
@@ -1588,7 +1617,7 @@ export async function editDocxUi (buf, ops, io) {
         const rows = given?.length || Math.max(1, Math.min(50, +e.rows || 2))
         const cols = Math.max(1, given ? Math.max(...given.map((r) => r.length)) : Math.min(20, +e.cols || 2))
         const cellRuns = (t) => String(t ?? '').split('\n').flatMap((l, i) => [...(i ? [{ br: true }] : []), ...(l ? [{ text: l }] : [])])
-        const node = await W_().table({ rows: Array.from({ length: rows }, (_, r) => Array.from({ length: cols }, (_, c) => (given ? cellRuns(given[r][c]) : []))), header: given ? !!e.header : true })
+        const node = await W_().table({ rows: Array.from({ length: rows }, (_, r) => Array.from({ length: cols }, (_, c) => (given ? cellRuns(given[r][c]) : []))), header: given ? !!e.header : true }, e.style)
         const b = e.after ? block(e.after, where) : undefined
         const owner = b?.owner ?? m.body
         let at
@@ -1703,10 +1732,11 @@ export async function editDocxUi (buf, ops, io) {
         break
       }
       default:
-        throw new Error(`${where}: unknown op`)
+        if (await sharedOp(shared, e, where) === undefined) throw new Error(`${where}: unknown op`)
     }
     n++
   }
+  sweepPictures(shared)
   settleComments(m, anchored, fresh)
   settleNotes(m, noted, freshNotes)
   const kids = m.body.kids.filter(isEl)
@@ -3116,4 +3146,896 @@ function shapeDrawing (d, r) {
   }
   const parent = parentOf(d, box) ?? d
   parent.kids.splice(parent.kids.indexOf(box), 1, node)
+}
+
+// ------------------------------------------------------------- for other plugins
+//
+// What follows serves tools that work on a whole document from code — a
+// plugin that turns a tender into a bid, say — through the same four
+// functions the Agent's tools and the editor use. Nothing here runs unless
+// a caller asks: full reading is behind { full: true }, the edits behind
+// ops of their own (bookmark, picture, picture_replace) and behind fields
+// the Agent's tools and the editor never send (within, nth, at, format,
+// paras, from, to, tableStyle, style, keepFont).
+
+// ---- pictures
+
+// loadPicture stores a picture's bytes in the package and returns its
+// part, the relationship to it and its pixel size.
+async function loadPicture (pkg, main, io, src) {
+  const data = await io.loadImage(src)
+  const info = imageInfo(data)
+  if (!info) throw new Error(`"${src}" is not a PNG, JPEG or GIF image`)
+  const media = pkg.addMedia('word/media', info.ext, data)
+  const rid = pkg.addRel(main, NS.image, media)
+  return { media, rid, info }
+}
+
+// pictureSize gives a picture's size in EMU, keeping its proportions.
+// Without size: its natural size at 96 dpi, 16 cm wide at most. size
+// holds the width wanted (cm, or emu) and the room there is (max wide,
+// maxH tall).
+function pictureSize (info, size) {
+  let cx = info.width * EMU_PER_PX
+  let cy = info.height * EMU_PER_PX
+  const want = size?.emu > 0 ? size.emu : size?.cm > 0 ? Math.round(size.cm * EMU_PER_CM) : 0
+  if (want && info.width > 0) { cy = Math.round(info.height * want / info.width); cx = want }
+  const max = size?.max ?? 16 * EMU_PER_CM
+  if (cx > max) { cy = Math.round(cy * max / cx); cx = max }
+  if (size?.maxH && cy > size.maxH) { cx = Math.round(cx * size.maxH / cy); cy = size.maxH }
+  return { cx: Math.max(1, cx), cy: Math.max(1, cy) }
+}
+
+// textBox is the room a section gives its text on a page, in EMU: the
+// page less its margins and gutter, and one column of that when the
+// section has several.
+function textBox (sect) {
+  const sz = child(sect, 'w:pgSz')?.attrs ?? {}
+  const mg = child(sect, 'w:pgMar')?.attrs ?? {}
+  const num = (s, d) => (s === undefined || !Number.isFinite(+s) ? d : +s)
+  let w = num(sz['w:w'], 11906) - num(mg['w:left'], 1440) - num(mg['w:right'], 1440) - num(mg['w:gutter'], 0)
+  const h = num(sz['w:h'], 16838) - Math.abs(num(mg['w:top'], 1440)) - Math.abs(num(mg['w:bottom'], 1440))
+  const cols = child(sect, 'w:cols')
+  const count = num(cols?.attrs['w:num'], 1)
+  if (count > 1) {
+    const own = children(cols, 'w:col').map((c) => +c.attrs['w:w']).filter((n) => n > 0)
+    w = own.length && ['0', 'false'].includes(cols.attrs['w:equalWidth']) ? Math.min(...own) : Math.floor((w - (count - 1) * num(cols.attrs['w:space'], 720)) / count)
+  }
+  return { w: Math.max(1, w) * 635, h: Math.max(1, h) * 635 }
+}
+
+// liveBlocks lists the body's paragraphs and tables as they are now, in
+// order (refs name the blocks as they were when the file was read).
+function liveBlocks (body) {
+  const out = []
+  const walk = (owner) => {
+    for (const k of owner.kids) {
+      if (k.name === 'w:p' || k.name === 'w:tbl') out.push(k)
+      else if (k.name === 'w:sdt') { const c = child(k, 'w:sdtContent'); if (c) walk(c) } else if (k.name === 'w:customXml' || k.name === 'w:ins' || k.name === 'w:moveTo') walk(k)
+    }
+  }
+  walk(body)
+  return out
+}
+
+// sectionFor gives the section properties in force at a block: those of
+// the next paragraph, from the block on, that ends a section, else the
+// document's last.
+function sectionFor (m, node) {
+  const all = liveBlocks(m.body)
+  for (let i = all.indexOf(node); i >= 0 && i < all.length; i++) {
+    const s = all[i].name === 'w:p' && xpath(all[i], 'w:pPr', 'w:sectPr')
+    if (s) return s
+  }
+  return child(m.body, 'w:sectPr')
+}
+
+// ancestors lists the elements between root and node, outermost first.
+function ancestors (root, node) {
+  const chain = []
+  const find = (n) => {
+    for (const k of n.kids ?? []) {
+      if (k === node) return true
+      if (!isEl(k)) continue
+      chain.push(k)
+      if (find(k)) return true
+      chain.pop()
+    }
+    return false
+  }
+  return find(root) ? chain : undefined
+}
+
+// defaultPara tells what the document's default paragraph style does that
+// a picture or a caption has to undo: its indents, and a fixed line height.
+function defaultPara (m) {
+  if (m.defaultPara) return m.defaultPara
+  const pprs = []
+  let st = [...m.styleInfo.values()].find((s) => s.type === 'paragraph' && s.default)
+  for (let k = 0; st && k < 8; k++) { pprs.push(child(st.node, 'w:pPr')); st = st.basedOn ? m.styleInfo.get(st.basedOn) : undefined }
+  const part = stylesPart(m.pkg, m.main)
+  if (part && m.pkg.has(part)) pprs.push(xpath(m.pkg.xml(part).root, 'w:docDefaults', 'w:pPrDefault', 'w:pPr'))
+  const ind = {}
+  let rule
+  for (const ppr of pprs) {
+    const i = child(ppr, 'w:ind')
+    for (const a in i?.attrs ?? {}) ind[a] ??= i.attrs[a]
+    const s = child(ppr, 'w:spacing')
+    if (rule === undefined && s?.attrs['w:line'] !== undefined) rule = s.attrs['w:lineRule'] ?? 'auto'
+  }
+  m.defaultPara = { indents: Object.keys(ind).filter((a) => +ind[a]), exact: rule === 'exact' }
+  return m.defaultPara
+}
+
+// centredPr builds the properties of a paragraph that holds a picture or
+// a line of its caption: centred, kept with the next paragraph or in one
+// piece when asked, and free of the default style's indents, which would
+// push it off centre. A picture also needs a line that grows with it:
+// where the style fixes the line height, Word shows only a strip of it.
+function centredPr (m, { keepNext, keepLines, picture } = {}) {
+  const d = defaultPara(m)
+  return el('w:pPr', {}, [
+    keepNext ? el('w:keepNext') : null,
+    keepLines ? el('w:keepLines') : null,
+    picture && d.exact ? el('w:spacing', { 'w:line': '240', 'w:lineRule': 'auto' }) : null,
+    d.indents.length ? el('w:ind', Object.fromEntries(d.indents.map((a) => [a, '0']))) : null,
+    v('w:jc', 'center')
+  ])
+}
+
+// usedPictures finds which of the main part's picture relationships the
+// document points at, by any attribute.
+function usedPictures (m) {
+  const ids = new Set(m.pkg.relsOfType(m.main, 'image').map((r) => r.id))
+  const used = new Set()
+  const visit = (n) => {
+    for (const a in n.attrs) if (ids.has(n.attrs[a])) used.add(n.attrs[a])
+    for (const k of n.kids) if (isEl(k)) visit(k)
+  }
+  if (ids.size) visit(m.d.root)
+  return { ids, used }
+}
+
+// sweepLater has the call end with a sweep of the pictures it leaves
+// without a place. The ops that take pictures out ask for it before they
+// do; it notes the pictures nothing shows already, which came with the
+// file and stay with it.
+function sweepLater (x) {
+  if (x.idle) return
+  const { ids, used } = usedPictures(x.m)
+  x.idle = new Set([...ids].filter((id) => !used.has(id)))
+}
+
+// sweepPictures drops the pictures a call left without a place: one
+// deleted with its paragraph, or replaced by another. The bytes go too,
+// unless another part (a header, say) shows the same picture. A call none
+// of whose ops asked for it sweeps nothing.
+function sweepPictures ({ m, idle }) {
+  if (!idle) return
+  const { ids, used } = usedPictures(m)
+  const drop = [...ids].filter((id) => !used.has(id) && !idle.has(id))
+  if (!drop.length) return
+  const mine = m.pkg.rels(m.main)
+  for (const id of drop) {
+    const part = mine.find((r) => r.id === id)?.part
+    m.pkg.removeRel(m.main, id)
+    if (!part || !m.pkg.has(part)) continue
+    const shown = m.pkg.names().some((name) => {
+      const at = /^(.*?)_rels\/([^/]*)\.rels$/.exec(name)
+      return !!at && m.pkg.rels(at[2] ? at[1] + at[2] : '').some((r) => r.part === part)
+    })
+    if (shown) continue
+    m.pkg.delete(part)
+    if (children(m.pkg.contentTypes()?.root, 'Override').some((o) => o.attrs.PartName === '/' + part)) m.pkg.removeOverride(part)
+  }
+}
+
+// addPicture puts a picture of its own, centred, after (or before) a
+// block, or at the end: as wide as cm asks, never wider than the text area
+// of the section it lands in nor taller than nine tenths of it, so that
+// the caption under it (a line, or several) stays on its page. The
+// editor's own image op keeps its natural size, 16 cm wide at most.
+async function addPicture (x, e, where) {
+  const { m, tails } = x
+  if (e.table !== undefined || e.row !== undefined || e.col !== undefined) throw new Error(`${where}: a picture goes after or before a block; a table cell cannot take one`)
+  const ref = e.after ?? e.before
+  const b = ref != null ? x.block(ref, where) : undefined
+  const owner = b?.owner ?? m.body
+  let at
+  if (b && e.after != null) { const anchor = tails.get(b.ref) ?? b.node; at = owner.kids.indexOf(anchor) + 1 } else if (b) at = owner.kids.indexOf(b.node)
+  else { const last = owner.kids[owner.kids.length - 1]; at = last?.name === 'w:sectPr' ? owner.kids.length - 1 : owner.kids.length }
+  const lines = e.caption == null || e.caption === '' ? [] : (Array.isArray(e.caption) ? e.caption : [e.caption]).map(String)
+  const p = el('w:p', {}, [centredPr(m, { keepNext: lines.length > 0, picture: true })])
+  owner.kids.splice(at, 0, p)
+  const room = textBox(sectionFor(m, p))
+  p.kids.push(await x.W().picture(String(e.src ?? ''), e.alt ?? '', { cm: +e.cm || undefined, max: room.w, maxH: Math.round(room.h * 0.9) }))
+  const under = lines.map((s, i) => el('w:p', {}, [centredPr(m, { keepNext: i < lines.length - 1, keepLines: true }), el('w:r', {}, textNodes(s))]))
+  owner.kids.splice(at + 1, 0, ...under)
+  if (b && e.after != null) tails.set(b.ref, under[under.length - 1] ?? p)
+  return `added a picture${b ? ` ${e.after != null ? 'after' : 'before'} ${b.ref}` : ''}`
+}
+
+// replacePicture puts another picture where the one named name is (its
+// alternative text, or the name of the picture object), in the same
+// paragraph and frame: as wide as before unless cm says otherwise, as tall
+// as the new proportions make it, within the room its section has.
+async function replacePicture (x, e, where) {
+  const { m } = x
+  const name = String(e.name ?? e.alt ?? '')
+  if (!name) throw new Error(`${where}: name is required: the picture's alternative text or its name`)
+  const hits = descendants(m.body, 'wp:docPr').filter((d) => d.attrs.descr === name || d.attrs.name === name)
+  if (!hits.length) throw new Error(`${where}: there is no picture named "${name}"`)
+  if (hits.length > 1) throw new Error(`${where}: ${hits.length} pictures are named "${name}"; give each its own name`)
+  const chain = ancestors(m.body, hits[0])
+  const frame = chain[chain.length - 1]
+  const blips = descendants(frame, 'a:blip')
+  // A group or a canvas carries the name of the whole; its pictures have their own sizes.
+  if (blips.length !== 1 || descendants(frame, 'pic:pic').length !== 1) throw new Error(`${where}: "${name}" is ${blips.length ? 'a group of pictures' : 'not a picture'}; only a single picture can be replaced`)
+  const blip = blips[0]
+  sweepLater(x)
+  const { media, rid, info } = await loadPicture(m.pkg, m.main, x.io, String(e.src ?? ''))
+  const extent = child(frame, 'wp:extent')
+  const room = textBox(sectionFor(m, chain.find((n) => n.name === 'w:p' || n.name === 'w:tbl')))
+  const { cx, cy } = pictureSize(info, { cm: +e.cm || undefined, emu: +e.cm > 0 ? undefined : +(extent?.attrs.cx ?? 0), max: room.w, maxH: Math.round(room.h * 0.9) })
+  if (extent) Object.assign(extent.attrs, { cx: String(cx), cy: String(cy) })
+  for (const xfrm of descendants(frame, 'a:xfrm')) { const ext = child(xfrm, 'a:ext'); if (ext) Object.assign(ext.attrs, { cx: String(cx), cy: String(cy) }) }
+  blip.attrs['r:embed'] = rid
+  delete blip.attrs['r:link']
+  // What was cut from the old picture, or drawn for it in another format, does not fit the new one.
+  blip.kids = blip.kids.filter((k) => k.name !== 'a:extLst')
+  for (const fill of descendants(frame, 'pic:blipFill')) fill.kids = fill.kids.filter((k) => k.name !== 'a:srcRect')
+  const label = descendants(frame, 'pic:cNvPr')[0]
+  if (label) label.attrs.name = media.split('/').pop()
+  return `replaced picture "${name}"`
+}
+
+// ---- tables
+
+// tableStyleId finds a table style of the document by its id or its name.
+function tableStyleId (pkg, main, want) {
+  const all = tableStylesOf({ pkg, main })
+  const hit = all.find((s) => s.id === want) ?? all.find((s) => s.name.toLowerCase() === String(want).toLowerCase())
+  if (!hit) throw new Error(`there is no table style "${want}" in this document; it has: ${all.map((s) => `${s.name} (${s.id})`).join(', ') || 'none'}`)
+  return hit.id
+}
+
+function tableStylesOf ({ pkg, main }) {
+  const part = stylesPart(pkg, main)
+  if (!part || !pkg.has(part)) return []
+  return children(pkg.xml(part).root, 'w:style').filter((s) => s.attrs['w:type'] === 'table')
+    .map((s) => ({ id: s.attrs['w:styleId'], name: child(s, 'w:name')?.attrs['w:val'] ?? s.attrs['w:styleId'] }))
+}
+
+// ownParas lists a cell's paragraphs, those inside content controls too,
+// but not those of a table nested in it.
+function ownParas (tc) {
+  const out = []
+  const walk = (owner) => {
+    for (const k of owner.kids) {
+      if (k.name === 'w:p') out.push(k)
+      else if (k.name === 'w:sdt') { const c = child(k, 'w:sdtContent'); if (c) walk(c) } else if (k.name === 'w:customXml' || k.name === 'w:ins' || k.name === 'w:moveTo') walk(k)
+    }
+  }
+  walk(tc)
+  return out
+}
+
+// fontOnly takes from run properties the font of text to come: typeface,
+// size and language. Bold, underline, colour and highlight say something
+// about the one piece of text that has them, and do not carry over.
+function fontOnly (pr) {
+  const c = clone(pr)
+  c.name = 'w:rPr'
+  c.kids = c.kids.filter((k) => ['w:rFonts', 'w:sz', 'w:szCs', 'w:lang'].includes(k.name))
+  return c
+}
+
+// fontOf finds the font a paragraph's text is set in: that of its first
+// run, else what its mark kept. A run in a symbol font does not count: a
+// check box before the text is not the font of the text, and letters set
+// in it would come out as pictures.
+function fontOf (p) {
+  const symbol = (pr) => { const rf = child(pr, 'w:rFonts'); return !!rf && [rf.attrs['w:ascii'], rf.attrs['w:hAnsi']].some((f) => f && isSymbolFont(f)) }
+  const from = descendants(p, 'w:r').map((r) => child(r, 'w:rPr')).find((pr) => pr && !symbol(pr)) ?? xpath(p, 'w:pPr', 'w:rPr')
+  const font = from && !symbol(from) ? fontOnly(from) : undefined
+  return font?.kids.length ? font : undefined
+}
+
+// keepFont notes the font of a cell's text on its paragraph mark, where
+// it outlasts the text being cleared and the next write finds it.
+function keepFont (tc) {
+  const first = children(tc, 'w:p')[0]
+  const font = first && fontOf(first)
+  if (!font) return
+  let ppr = child(first, 'w:pPr')
+  if (!ppr) { ppr = el('w:pPr'); first.kids.unshift(ppr) }
+  setPr(ppr, 'w:rPr', font, PPR_ORDER)
+}
+
+// runFormat reads the run properties an op may set: b, i, u, s (true,
+// false, or null for whatever the style says), highlight and color (a
+// highlight name or six hex digits; null for none) and size (half-points).
+function runFormat (f, where) {
+  const out = {}
+  const colour = (c) => {
+    if (c === null || c === false || c === '' || c === 'none') return undefined
+    const s = String(c)
+    if (HL[s]) return HL[s]
+    if (/^#?[0-9A-Fa-f]{6}$/.test(s)) return s.replace('#', '').toUpperCase()
+    throw new Error(`${where}: "${s}" is not a colour; use a highlight name such as yellow, or six hex digits`)
+  }
+  for (const k of ['b', 'i', 'u', 's']) if (f[k] !== undefined) out[k] = f[k] === null ? undefined : !!f[k]
+  if (f.highlight !== undefined) out.highlight = colour(f.highlight)
+  if (f.color !== undefined) out.color = colour(f.color)
+  if (f.size !== undefined) out.size = +f.size > 0 ? Math.round(+f.size) : undefined
+  return out
+}
+
+// writeCell makes a cell say paras: each a string, or a list of runs
+// { text, b, i, u, s, highlight, color, size }. The new text takes the
+// cell's typeface and size — those of its first run, or what its empty
+// paragraph kept — and is bold, underlined, coloured or highlighted only
+// where a run asks for it. A table nested in the cell stays where it is.
+function writeCell (tc, paras, where) {
+  if (!Array.isArray(paras)) throw new Error(`${where}: paras is a list of paragraphs, each a string or a list of runs`)
+  // The cell's own paragraphs with what holds each: the cell, or a content
+  // control or another wrapper inside it.
+  const olds = []
+  const walk = (owner) => {
+    for (const k of owner.kids) {
+      if (k.name === 'w:p') olds.push({ p: k, owner })
+      else if (k.name === 'w:sdt') { const c = child(k, 'w:sdtContent'); if (c) walk(c) } else if (k.name === 'w:customXml' || k.name === 'w:ins' || k.name === 'w:moveTo') walk(k)
+    }
+  }
+  walk(tc)
+  const first = olds[0]?.p
+  const was = first && child(first, 'w:pPr')
+  const font = first && fontOf(first)
+  const pPrOf = () => {
+    const c = was ? clone(was) : el('w:pPr')
+    c.kids = c.kids.filter((k) => k.name !== 'w:sectPr' && k.name !== 'w:pPrChange' && k.name !== 'w:rPr')
+    if (font) insertOrdered(c, clone(font), PPR_ORDER)
+    return c.kids.length ? c : null
+  }
+  const runOf = (spec) => {
+    const s = typeof spec === 'string' ? { text: spec } : spec ?? {}
+    const rpr = font ? clone(font) : el('w:rPr')
+    enforce(rpr, { ...runProps(rpr), ...runFormat(s, where) })
+    return el('w:r', {}, [rpr.kids.length ? rpr : null, ...textNodes(String(s.text ?? ''))])
+  }
+  const made = paras.map((p) => el('w:p', {}, [pPrOf(), ...(Array.isArray(p) ? p : Array.isArray(p?.runs) ? p.runs : [p]).filter((r) => (typeof r === 'string' ? r : r?.text)).map(runOf)]))
+  if (!made.length) made.push(el('w:p', {}, [pPrOf()]))
+  // Bookmarks anchored in the old text stay, around the new.
+  const marks = olds.flatMap((o) => descendants(o.p, isBookmarkMark))
+  made[0].kids.splice(child(made[0], 'w:pPr') ? 1 : 0, 0, ...marks.filter((n) => n.name === 'w:bookmarkStart'))
+  made[made.length - 1].kids.push(...marks.filter((n) => n.name === 'w:bookmarkEnd'))
+  // The new text goes where the old began. The old goes wherever it sat,
+  // with the wrappers it leaves empty; tables, and what still holds one, stay.
+  const holds = (k, p) => k === p || descendants(k, (n) => n === p).length > 0
+  let at = first ? tc.kids.findIndex((k) => holds(k, first)) : tc.kids.findIndex((k) => isEl(k) && k.name !== 'w:tcPr')
+  if (at < 0) at = tc.kids.length
+  const before = tc.kids[at]
+  for (const o of olds) remove(o.owner, o.p)
+  const prune = (owner) => {
+    owner.kids = owner.kids.filter((k) => {
+      if (!['w:sdt', 'w:customXml', 'w:ins', 'w:moveTo'].includes(k.name)) return true
+      const inner = k.name === 'w:sdt' ? child(k, 'w:sdtContent') : k
+      if (inner) prune(inner)
+      return descendants(k, (n) => n.name === 'w:p' || n.name === 'w:tbl').length > 0
+    })
+  }
+  prune(tc)
+  at = before && tc.kids.includes(before) ? tc.kids.indexOf(before) : Math.min(at, tc.kids.length)
+  tc.kids.splice(at, 0, ...made)
+  // Word wants a cell to end with a paragraph.
+  if (tc.kids.findLast((k) => k.name === 'w:p' || k.name === 'w:tbl' || k.name === 'w:sdt').name !== 'w:p') tc.kids.push(el('w:p', {}, [pPrOf()]))
+}
+
+// ---- replacing in one place
+
+// A replace is limited by fields of its own. The Agent's docx_edit lists
+// block, table, row and col for its other ops, and a model may send them
+// along with a replace: those have never limited one, and still do not.
+const isScoped = (e) => e.within != null || e.nth != null || e.at != null || e.format != null
+
+// scopedReplace replaces text in the paragraphs within names: a block ref
+// (a paragraph, or every paragraph of a table), or a cell { table, row,
+// col } (its own paragraphs; para picks one); without it, the body. nth
+// takes the nth match there, counted from 1 in document order; at takes
+// the match that starts at that offset of the one paragraph's text, as
+// full reading reports it.
+function scopedReplace (x, e, where) {
+  const find = String(e.find ?? '')
+  if (!find) throw new Error(`${where}: find is empty`)
+  const format = e.format ? runFormat(e.format, where) : undefined
+  const w = e.within
+  let paras
+  if (w != null && typeof w === 'object') {
+    const b = x.block(w.table, where)
+    if (b.kind !== 't') throw new Error(`${where}: ${b.ref} is not a table`)
+    const tc = cellsOf(children(b.node, 'w:tr')[w.row - 1] ?? el('x'))[w.col - 1]
+    if (!tc) throw new Error(`${where}: table ${b.ref} has no cell at row ${w.row}, column ${w.col}`)
+    paras = ownParas(tc)
+    if (w.para != null) {
+      if (!paras[w.para - 1]) throw new Error(`${where}: that cell has ${paras.length} paragraph(s) (para starts at 1)`)
+      paras = [paras[w.para - 1]]
+    }
+  } else if (w != null) {
+    const b = x.block(w, where)
+    paras = b.kind === 'p' ? [b.node] : descendants(b.node, 'w:p')
+  } else paras = descendants(x.m.body, 'w:p')
+  let hits = []
+  if (e.at != null) {
+    if (paras.length !== 1) throw new Error(`${where}: at counts within one paragraph: within names a paragraph, or a cell and para`)
+    const there = liveText(paras[0]).slice(+e.at, +e.at + find.length)
+    if (!Number.isInteger(+e.at) || +e.at < 0 || there !== find) throw new Error(`${where}: the text at offset ${e.at} is "${there}", not "${find}"; read the document again`)
+    hits.push({ p: paras[0], at: +e.at })
+  } else {
+    for (const p of paras) {
+      const s = liveText(p)
+      for (let i = s.indexOf(find); i >= 0; i = s.indexOf(find, i + find.length)) hits.push({ p, at: i })
+    }
+    if (!hits.length) throw new Error(`${where}: "${find}" was not found there`)
+    if (e.nth != null) {
+      if (!hits[e.nth - 1]) throw new Error(`${where}: "${find}" occurs ${hits.length} time(s) there (nth starts at 1)`)
+      hits = [hits[e.nth - 1]]
+    } else if (hits.length > 1 && !e.all) throw new Error(`${where}: "${find}" occurs ${hits.length} times there; give nth to pick one, or set all: true`)
+  }
+  // From the end, so the offsets before a change stay true.
+  for (const h of hits.reverse()) replaceAt(h.p, h.at, find.length, String(e.replace ?? ''), format)
+  return `replaced ${hits.length}×`
+}
+
+// replaceAt writes repl over len characters of a paragraph's text from
+// start. The new text takes the formatting of the run the match begins in
+// (a blank's underline, say); given format it becomes a run of its own,
+// changed in just the properties format names.
+function replaceAt (p, start, len, repl, format) {
+  if (format) { splitRunAt(p, start + len); splitRunAt(p, start) }
+  let pos = 0
+  let left = len
+  let first
+  const empty = []
+  for (const t of liveTs(p)) {
+    const s = textContent(t)
+    const from = pos
+    pos += s.length
+    if (left <= 0) break
+    if (start >= pos) continue
+    const a = Math.max(0, start - from)
+    const take = Math.min(s.length - a, left)
+    const now = s.slice(0, a) + (first ? '' : repl) + s.slice(a + take)
+    if (!first) first = t
+    else if (!now) empty.push(t)
+    left -= take
+    t.kids = now ? [text(now)] : []
+    if (/^\s|\s$/.test(now)) t.attrs['xml:space'] = 'preserve'
+  }
+  if (!first) return
+  if (format) {
+    const r = parentOf(p, first)
+    let rpr = child(r, 'w:rPr')
+    // A tab or a break after the text, in the same run, keeps the look it had.
+    const rest = r.kids.slice(r.kids.indexOf(first) + 1)
+    if (rest.length && !empty.length) {
+      r.kids = r.kids.slice(0, r.kids.indexOf(first) + 1)
+      const owner = parentOf(p, r)
+      owner.kids.splice(owner.kids.indexOf(r) + 1, 0, el('w:r', { ...r.attrs }, [rpr ? clone(rpr) : null, ...rest]))
+    }
+    if (!rpr) { rpr = el('w:rPr'); r.kids.unshift(rpr) }
+    enforce(rpr, { ...runProps(rpr), ...format })
+    if (!rpr.kids.length) remove(r, rpr)
+  }
+  // Runs the match emptied go, unless they hold something besides text.
+  for (const t of empty) {
+    const r = parentOf(p, t)
+    remove(r, t)
+    if (!r.kids.some((k) => isEl(k) && k.name !== 'w:rPr')) remove(parentOf(p, r), r)
+  }
+}
+
+// ---- bookmarks
+
+const isBookmarkMark = (n) => n.name === 'w:bookmarkStart' || n.name === 'w:bookmarkEnd'
+
+// addBookmark marks the range from one block to another (both included)
+// with a named bookmark. A name that begins with _ stays out of Word's
+// bookmark list. move takes an existing bookmark of that name along.
+function addBookmark (x, e, where) {
+  const { m } = x
+  const name = String(e.name ?? '')
+  if (!/^[\p{L}_][\p{L}\p{N}_]{0,39}$/u.test(name)) throw new Error(`${where}: a bookmark name starts with a letter or _, holds only letters, digits and _, and has at most 40 characters`)
+  const from = x.block(e.from ?? e.block, where)
+  const to = e.to !== undefined ? x.block(e.to, where) : from
+  if (m.blocks.indexOf(from) > m.blocks.indexOf(to)) throw new Error(`${where}: ${from.ref} comes after ${to.ref}`)
+  // Word tells bookmark names apart without regard to case.
+  const had = descendants(m.body, 'w:bookmarkStart').filter((s) => (s.attrs['w:name'] ?? '').toLowerCase() === name.toLowerCase())
+  if (had.length && !e.move) throw new Error(`${where}: there is a bookmark ${name} already; pass move: true to move it`)
+  for (const s of had) {
+    for (const n of descendants(m.body, (k) => isBookmarkMark(k) && k.attrs['w:id'] === s.attrs['w:id'])) remove(parentOf(m.body, n), n)
+  }
+  const id = String(Math.max(0, ...descendants(m.body, isBookmarkMark).map((n) => +n.attrs['w:id'] || 0)) + 1)
+  const start = el('w:bookmarkStart', { 'w:id': id, 'w:name': name })
+  const end = el('w:bookmarkEnd', { 'w:id': id })
+  // Inside a paragraph, around its content; beside a table, which may not hold one between its rows.
+  if (from.kind === 'p') { const ppr = child(from.node, 'w:pPr'); from.node.kids.splice(ppr ? from.node.kids.indexOf(ppr) + 1 : 0, 0, start) } else from.owner.kids.splice(from.owner.kids.indexOf(from.node), 0, start)
+  if (to.kind === 'p') to.node.kids.push(end)
+  else to.owner.kids.splice(to.owner.kids.indexOf(to.node) + 1, 0, end)
+  return `bookmarked ${from.ref}${to === from ? '' : '–' + to.ref} as ${name}`
+}
+
+// bookmarksOf lists the bookmarks with the block each begins in and the
+// block it ends in. One that begins between two blocks begins at the next;
+// one that ends between two ends at the one before.
+function bookmarksOf (m) {
+  const refOf = new Map(m.blocks.map((b) => [b.node, b.ref]))
+  const open = new Map()
+  const waiting = []
+  const out = []
+  let here
+  let before
+  const visit = (n) => {
+    for (const k of n.kids) {
+      if (!isEl(k)) continue
+      const ref = here === undefined ? refOf.get(k) : undefined
+      if (ref) {
+        here = ref
+        for (const item of waiting.splice(0)) item.from = ref
+        visit(k)
+        here = undefined
+        before = ref
+      } else if (k.name === 'w:bookmarkStart') {
+        const item = { name: k.attrs['w:name'] ?? '', from: here }
+        out.push(item)
+        open.set(k.attrs['w:id'], item)
+        if (here === undefined) waiting.push(item)
+      } else if (k.name === 'w:bookmarkEnd') {
+        const item = open.get(k.attrs['w:id'])
+        if (item) item.to = here ?? before
+        open.delete(k.attrs['w:id'])
+      } else visit(k)
+    }
+  }
+  visit(m.body)
+  return out
+}
+
+function bookmarkNotes (m) {
+  const list = bookmarksOf(m)
+  if (!list.length) return ''
+  return '\n\nBookmarks:\n' + list.map((b) => `- ${b.name}: ${b.from ?? '?'}${b.to && b.to !== b.from ? '–' + b.to : ''}`).join('\n')
+}
+
+// ---- deleting a range
+
+// rangeBlocks lists the blocks from one ref to another, both included.
+function rangeBlocks (x, e, where) {
+  const a = x.block(e.from, where)
+  const b = e.to !== undefined ? x.block(e.to, where) : a
+  const ia = x.m.blocks.indexOf(a)
+  const ib = x.m.blocks.indexOf(b)
+  if (ia > ib) throw new Error(`${where}: ${a.ref} comes after ${b.ref}`)
+  return x.m.blocks.slice(ia, ib + 1).filter((k) => !x.gone.has(k.ref))
+}
+const rangeRefs = (x, e, where) => rangeBlocks(x, e, where).map((k) => k.ref)
+
+// deleteRange removes the blocks from one ref to another and leaves the
+// sections whole. A section's page setup sits in its last paragraph, and
+// the last section's at the end of the body, so taking paragraphs out can
+// hand content to the wrong page setup or leave an empty page behind.
+// Here a section that loses all its content goes with its break; one that
+// keeps some keeps its setup, on the last block left of it; the last
+// section left hands its setup to the end of the body; and a section that
+// took its header or footer from one now gone carries it itself.
+function deleteRange (x, e, where) {
+  const { m, gone } = x
+  const doomed = rangeBlocks(x, e, where)
+  sweepLater(x)
+  const dead = new Set(doomed.map((k) => k.node))
+  const cut = new Set()
+  for (const k of doomed) for (const n of descendants(k.node, isBookmarkMark)) cut.add(n.attrs['w:id'])
+  const refsOf = (sect) => children(sect).filter((k) => k.name === 'w:headerReference' || k.name === 'w:footerReference')
+  const keyOf = (r) => r.name + ' ' + (r.attrs['w:type'] ?? 'default')
+  const sections = []
+  let cur = { blocks: [] }
+  for (const n of liveBlocks(m.body)) {
+    cur.blocks.push(n)
+    const sect = n.name === 'w:p' ? xpath(n, 'w:pPr', 'w:sectPr') : undefined
+    if (sect) { sections.push({ ...cur, sect, holder: n }); cur = { blocks: [] } }
+  }
+  const final = { ...cur, sect: child(m.body, 'w:sectPr') }
+  sections.push(final)
+  const inForce = new Map()
+  for (const s of sections) {
+    for (const r of refsOf(s.sect)) inForce.set(keyOf(r), r)
+    s.refs = new Map(inForce)
+    s.kept = s.blocks.filter((n) => !dead.has(n))
+  }
+  const alive = sections.filter((s) => s.kept.length)
+  // The section the document ends with from now on, when this takes the
+  // last one's content away. A last section that was empty already stays.
+  const closing = alive.length && final.blocks.length && !final.kept.length ? alive[alive.length - 1] : undefined
+  for (const s of alive) {
+    if (s === final || s === closing || !dead.has(s.holder)) continue
+    remove(child(s.holder, 'w:pPr'), s.sect)
+    const last = s.kept[s.kept.length - 1]
+    if (last.name === 'w:p') {
+      let ppr = child(last, 'w:pPr')
+      if (!ppr) { ppr = el('w:pPr'); last.kids.unshift(ppr) }
+      insertOrdered(ppr, s.sect, PPR_ORDER)
+    } else {
+      // A table cannot end a section: an empty paragraph after it does.
+      const owner = parentOf(m.body, last)
+      owner.kids.splice(owner.kids.indexOf(last) + 1, 0, el('w:p', {}, [el('w:pPr', {}, [s.sect])]))
+    }
+  }
+  for (const k of doomed) { remove(k.owner, k.node); gone.add(k.ref) }
+  if (closing) {
+    const ppr = dead.has(closing.holder) ? undefined : child(closing.holder, 'w:pPr')
+    if (ppr) { remove(ppr, closing.sect); if (!ppr.kids.length) remove(closing.holder, ppr) }
+    if (final.sect) m.body.kids[m.body.kids.indexOf(final.sect)] = closing.sect
+    else m.body.kids.push(closing.sect)
+  }
+  const had = new Map()
+  for (const s of closing || alive.includes(final) ? alive : [...alive, final]) {
+    if (!s.sect) continue
+    const own = new Set(refsOf(s.sect).map(keyOf))
+    for (const [key, r] of s.refs) {
+      if (!own.has(key) && had.get(key) !== r.attrs['r:id']) s.sect.kids.splice(refsOf(s.sect).length, 0, clone(r))
+      had.set(key, r.attrs['r:id'])
+    }
+  }
+  // A bookmark with one end in the range has lost it: the other end goes too.
+  if (cut.size) {
+    const left = descendants(m.body, (n) => isBookmarkMark(n) && cut.has(n.attrs['w:id']))
+    const ends = (name) => new Set(left.filter((n) => n.name === name).map((n) => n.attrs['w:id']))
+    const starts = ends('w:bookmarkStart')
+    const stops = ends('w:bookmarkEnd')
+    for (const n of left) if (!starts.has(n.attrs['w:id']) || !stops.has(n.attrs['w:id'])) remove(parentOf(m.body, n), n)
+  }
+  if (!liveBlocks(m.body).length) m.body.kids.unshift(el('w:p'))
+  return `deleted ${doomed.length} block(s)`
+}
+
+// sharedOp runs an op editDocx and editDocxUi take alike, and says what it
+// did; undefined for an op that is not one of them.
+async function sharedOp (x, e, where) {
+  switch (e?.op) {
+    case 'replace':
+      if (!e.find) throw new Error(`${where}: find is empty`)
+      if (isScoped(e)) return scopedReplace(x, e, where)
+      return `replaced ${replaceInParts(x.m.pkg, docxTextParts(x.m.pkg, x.m.main), e.find, e.replace ?? '', !!e.all, where, wordRuns)}×`
+    case 'bookmark': return addBookmark(x, e, where)
+    case 'picture': return addPicture(x, e, where)
+    case 'picture_replace': return replacePicture(x, e, where)
+  }
+  return undefined
+}
+
+// ---- reading in full
+
+// numberAll works out the automatic number of every paragraph that has
+// one, counting in the order Word does: through the body, the cells of
+// its tables and the tables nested in those.
+function numberAll (m) {
+  const lists = new ListNumbers(numberingDoc(m.pkg, m.main, false)?.d.root, (id) => m.styleInfo.get(id), [...m.styleInfo].find(([, s]) => s.type === 'paragraph' && s.default)?.[0])
+  const out = new Map()
+  const walk = (owner) => {
+    for (const k of owner.kids) {
+      if (k.name === 'w:p') { const n = lists.next(k); if (n) out.set(k, n) } else if (k.name === 'w:tbl') { for (const tr of allRows(k)) for (const tc of cellsOf(tr)) walk(tc) } else if (k.name === 'w:sdt') { const c = child(k, 'w:sdtContent'); if (c) walk(c) } else if (k.name === 'w:customXml' || k.name === 'w:ins' || k.name === 'w:moveTo') walk(k)
+    }
+  }
+  walk(m.body)
+  return out
+}
+
+// allRows lists a table's rows in order, those inside content controls
+// too. Row numbers (and so the rows a cell op can reach, and the rows
+// reading lists) count only the table's direct rows; numbering has to
+// count them all, as Word does.
+function allRows (tbl) {
+  const out = []
+  const walk = (owner) => {
+    for (const k of owner.kids) {
+      if (k.name === 'w:tr') out.push(k)
+      else if (k.name === 'w:sdt') { const c = child(k, 'w:sdtContent'); if (c) walk(c) } else if (k.name === 'w:customXml') walk(k)
+    }
+  }
+  walk(tbl)
+  return out
+}
+
+// symbolFontOf names the symbol font a run is set in, if it is: by its
+// own fonts, else its character style's, else its paragraph style's.
+function symbolFontOf (m, p, pr) {
+  const pick = (rf) => [rf.attrs['w:ascii'], rf.attrs['w:hAnsi'], rf.attrs['w:cs'], rf.attrs['w:eastAsia']].find((f) => f && isSymbolFont(f))
+  const own = child(pr, 'w:rFonts')
+  if (own) return pick(own)
+  for (let id of [child(pr, 'w:rStyle')?.attrs['w:val'], xpath(p, 'w:pPr', 'w:pStyle')?.attrs['w:val']]) {
+    for (let k = 0; id && k < 8; k++) {
+      const st = m.styleInfo.get(id)
+      const rf = st && xpath(st.node, 'w:rPr', 'w:rFonts')
+      if (rf) return pick(rf)
+      id = st?.basedOn
+    }
+  }
+  return undefined
+}
+
+// startsNewPage: whether a paragraph asks for a page break before it,
+// itself or through its style.
+function startsNewPage (m, p) {
+  const own = xpath(p, 'w:pPr', 'w:pageBreakBefore')
+  if (own) return on(own)
+  let st = m.style(p)
+  for (let k = 0; st && k < 8; k++) {
+    const set = xpath(st.node, 'w:pPr', 'w:pageBreakBefore')
+    if (set) return on(set)
+    st = st.basedOn ? m.styleInfo.get(st.basedOn) : undefined
+  }
+  return false
+}
+
+// sectionEnd describes the section a paragraph ends: its page (twips),
+// and how the section after it begins (a break names the start of the
+// section it belongs to, so that is read from the next one).
+function sectionEnd (m, p) {
+  const sect = xpath(p, 'w:pPr', 'w:sectPr')
+  const all = liveBlocks(m.body)
+  const sz = child(sect, 'w:pgSz')?.attrs ?? {}
+  const mg = child(sect, 'w:pgMar')?.attrs ?? {}
+  const width = +(sz['w:w'] ?? 11906)
+  const height = +(sz['w:h'] ?? 16838)
+  return {
+    orient: width > height ? 'landscape' : 'portrait',
+    width,
+    height,
+    top: +(mg['w:top'] ?? 1440),
+    right: +(mg['w:right'] ?? 1440),
+    bottom: +(mg['w:bottom'] ?? 1440),
+    left: +(mg['w:left'] ?? 1440),
+    next: child(sectionFor(m, all[all.indexOf(p) + 1]), 'w:type')?.attrs['w:val'] ?? 'nextPage'
+  }
+}
+
+// fullPara reads a paragraph for a tool: its automatic number as text,
+// its own text with symbol fonts turned into the characters they draw, the
+// same in pieces that carry their formatting and — where a replace can
+// reach — the offset replace counts by, and the breaks it carries.
+function fullPara (m, p, numbers) {
+  const offset = new Map()
+  let pos = 0
+  for (const t of liveTs(p)) { offset.set(t, pos); pos += textContent(t).length }
+  const segs = []
+  const LOOK = ['b', 'i', 'u', 's', 'highlight', 'color', 'size', 'link']
+  const add = (seg) => {
+    const last = segs[segs.length - 1]
+    // Word splits one stretch of text into runs at will: join what looks the same.
+    if (last && last.at !== undefined && seg.at === last.at + last.text.length && last.raw === undefined && seg.raw === undefined && LOOK.every((k) => last[k] === seg[k])) last.text += seg.text
+    else segs.push(seg)
+  }
+  const visit = (node, link) => {
+    for (const k of node.kids) {
+      if (!isEl(k)) continue
+      if (k.name === 'w:r') run(k, link)
+      else if (k.name === 'w:hyperlink') visit(k, k.attrs['r:id'] ? m.pkg.rel(m.main, k.attrs['r:id'])?.target : k.attrs['w:anchor'] ? '#' + k.attrs['w:anchor'] : undefined)
+      else if (['w:ins', 'w:smartTag', 'w:fldSimple', 'w:customXml', 'w:moveTo', 'w:dir', 'w:bdo'].includes(k.name)) visit(k, link)
+      else if (k.name === 'w:sdt') { const c = child(k, 'w:sdtContent'); if (c) visit(c, link) }
+    }
+  }
+  const run = (r, link) => {
+    const pr = child(r, 'w:rPr')
+    const have = runProps(pr)
+    const look = {}
+    for (const k of ['b', 'i', 'u', 's']) if (have[k]) look[k] = true
+    for (const k of ['highlight', 'color', 'size']) if (have[k] !== undefined) look[k] = have[k]
+    if (link) look.link = link
+    const font = symbolFontOf(m, p, pr)
+    for (const k of r.kids) {
+      switch (k.name) {
+        case 'w:t': {
+          const raw = textContent(k)
+          if (!raw) break
+          const shown = symbolText(raw, font)
+          add({ text: shown, ...(offset.has(k) ? { at: offset.get(k) } : {}), ...(shown === raw ? {} : { raw }), ...look })
+          break
+        }
+        case 'w:tab': case 'w:ptab': segs.push({ text: '\t', ...look }); break
+        case 'w:br': case 'w:cr':
+          if (k.attrs['w:type'] === 'page') segs.push({ pagebreak: true })
+          else segs.push({ text: '\n', ...look })
+          break
+        case 'w:noBreakHyphen': segs.push({ text: '-', ...look }); break
+        case 'w:sym': segs.push({ text: symbolOf(k.attrs['w:font'], k.attrs['w:char'] ?? ''), ...look }); break
+        case 'w:drawing': case 'w:pict': case 'w:object': {
+          const blip = descendants(k, (n) => n.name === 'a:blip' || n.name === 'v:imagedata')[0]
+          const rid = blip?.attrs['r:embed'] ?? blip?.attrs['r:id']
+          const ext = descendants(k, 'wp:extent')[0]
+          const doc = descendants(k, 'wp:docPr')[0]
+          const box = descendants(k, 'w:txbxContent').map((c) => children(c, 'w:p').map((pp) => m.plain(pp)).join(' ')).join(' ')
+          segs.push({ image: rid ? m.pkg.rel(m.main, rid)?.part : undefined, alt: doc?.attrs.descr ?? '', name: doc?.attrs.name ?? '', cx: +(ext?.attrs.cx ?? 0), cy: +(ext?.attrs.cy ?? 0), ...(box ? { textbox: box } : {}) })
+          break
+        }
+        case 'w:footnoteReference': segs.push({ text: `[^${k.attrs['w:id']}]`, ...look }); break
+      }
+    }
+  }
+  visit(p)
+  const out = { text: segs.map((s) => s.text ?? '').join(''), segs }
+  const label = numbers.get(p)?.label
+  if (label) out.label = label
+  if (startsNewPage(m, p)) out.pageBreakBefore = true
+  if (xpath(p, 'w:pPr', 'w:sectPr')) out.sect = sectionEnd(m, p)
+  return out
+}
+
+// fullCell reads what a cell holds, in order: its paragraphs — those in
+// content controls too — numbered from 1 as a replace names them, and the
+// tables nested in it, cell by cell.
+function fullCell (m, tc, numbers) {
+  const out = []
+  let n = 0
+  const walk = (owner) => {
+    for (const k of owner.kids) {
+      if (k.name === 'w:p') out.push({ n: ++n, ...fullPara(m, k, numbers) })
+      else if (k.name === 'w:tbl') out.push({ table: children(k, 'w:tr').map((tr) => cellsOf(tr).map((c) => ({ paras: fullCell(m, c, numbers) }))) })
+      else if (k.name === 'w:sdt') { const c = child(k, 'w:sdtContent'); if (c) walk(c) } else if (k.name === 'w:customXml' || k.name === 'w:ins' || k.name === 'w:moveTo') walk(k)
+    }
+  }
+  walk(tc)
+  return out
+}
+
+// fullBlockText is a block as readDocx writes it when reading in full.
+function fullBlockText (m, b, numbers) {
+  const cm = (twips) => (twips / 567).toFixed(1)
+  if (b.kind === 'p') {
+    const p = b.node
+    const info = fullPara(m, p, numbers)
+    const said = segsMarkdown(info.segs)
+    const body = (info.label ? info.label + ' ' : '') + said
+    const h = m.headingLevel(p)
+    const st = m.style(p)
+    let line = h ? `${'#'.repeat(h)} ${body}`
+      : info.label ? '  '.repeat(numbers.get(p).level) + body
+        : (st && !st.default && !/^normal$/i.test(st.name) ? `{${st.name}} ` : '') + said
+    if (info.pageBreakBefore) line = '[page break before] ' + line
+    if (info.sect) line += ` [section break: the section above is ${info.sect.orient}, ${cm(info.sect.width)}×${cm(info.sect.height)} cm; the next begins ${{ continuous: 'on the same page', evenPage: 'on an even page', oddPage: 'on an odd page', nextColumn: 'in the next column' }[info.sect.next] ?? 'on a new page'}]`
+    return line
+  }
+  const said = (paras) => paras.map((x) => x.table ? `[nested table: ${x.table.map((row) => row.map((c) => said(c.paras)).join(' | ')).join(' / ')}]` : (x.label ? x.label + ' ' : '') + x.text).join('\n')
+  const rows = children(b.node, 'w:tr').map((tr) => cellsOf(tr).map((tc) => said(fullCell(m, tc, numbers))))
+  const hidden = allRows(b.node).length - rows.length
+  const lines = [`table ${rows.length} rows × ${Math.max(0, ...rows.map((r) => r.length))} columns${hidden ? ` (and ${hidden} more row(s) inside content controls, which row numbers do not reach)` : ''}`]
+  rows.forEach((r, i) => {
+    lines.push('| ' + r.map((c) => c.replace(/\|/g, '\\|').replace(/\n/g, '<br>')).join(' | ') + ' |')
+    if (i === 0) lines.push('|' + ' --- |'.repeat(r.length))
+  })
+  return lines.join('\n')
+}
+
+// segsMarkdown writes the pieces of a paragraph the way Model.markdown
+// writes its own.
+function segsMarkdown (segs) {
+  let s = ''
+  for (const g of segs) {
+    if (g.pagebreak) { s += ' [page break] '; continue }
+    if (g.alt !== undefined) {
+      const cm = (e) => (e / EMU_PER_CM).toFixed(1)
+      s += `[image: ${g.alt || g.name || 'picture'}${g.cx ? ` ${cm(g.cx)}×${cm(g.cy)} cm` : ''}]`
+      if (g.textbox) s += ` [text box: ${g.textbox}]`
+      continue
+    }
+    let x = g.text
+    if (!x.trim()) { s += x; continue }
+    const lead = x.match(/^\s*/)[0]
+    const trail = x.match(/\s*$/)[0]
+    x = x.trim()
+    if (g.s) x = `~~${x}~~`
+    if (g.i) x = `*${x}*`
+    if (g.b) x = `**${x}**`
+    if (g.link) x = `[${x}](${g.link})`
+    s += lead + x + trail
+  }
+  return s.replace(/\*\*\*\*/g, '').replace(/~~~~/g, '')
 }

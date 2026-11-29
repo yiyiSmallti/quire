@@ -1,0 +1,89 @@
+Word document: 59 paragraphs, 5 tables, 3 images; 2 headers, 2 footers (edit their text with docx_edit replace).
+Refs [p…] and [t…] name blocks for docx_edit.
+
+[p1] **某某项目招标文件**
+[p2] # 第一章 总则
+[p3] ## 1.1 项目概况
+[p4] 本项目采购服务器和存储设备，详见采购需求。
+[p5] ## 1.2 投标人资格
+[p6] # 第二章 采购需求
+[p7] ## 2.1 技术要求
+[p8] ### （一） 硬件
+[p9] 1) 设备应为全新。
+[p10] 2) 支持双电源。
+[t1] table 3 rows × 3 columns
+| 序号 | 名称 | 技术参数 |
+| --- | --- | --- |
+| 1 | 服务器 | 3) CPU 不少于 28 核<br>4) 内存不少于 512GB<br>● 原厂质保<br>□ 提供彩页 |
+| 2 | 存储 | 控件里的要求：容量不少于 100TB<br>[nested table: 5) 嵌套表里的要求 \| 嵌套表第二格]<br>★核心指标 |
+[p11] 6) 提供三年质保。
+[p12] ### （二） 软件
+[p13] 7) 界面为简体中文。
+[p14] 1) 支持国产操作系统。
+[p15] 2) 支持国产数据库。
+[p16] ## 补充说明（不编号）
+[p17] 九、 交货期
+[p18] 十、 质保期
+[p19] 十一、 付款方式
+[p20] 十九、 培训
+[p21] 二十、 安装
+[p22] 二十一、 验收
+[p23] 1. 格式不认识的第一条
+[p24] 2. 格式不认识的第二条
+[p25] (1) 靠另一套定义编号的一条
+[p26] • 带圆点的一条
+[t2] table 1 rows × 2 columns (and 1 more row(s) inside content controls, which row numbers do not reach)
+| 1） 控件外面的一行 | 右边一格 |
+| --- | --- |
+[p27] 3） 表格后面接着数
+[p28] ★带星号的核心参数
+[p29] □是 √否 ☑适用
+[p30] ★私用区里的星；★重要键盘打出来的星
+[p31] ★认不出字体的私用区字符
+[p32] ▲三角；※参考号；☑打勾的框
+[p33] 🕿电话：010-12345678
+[p34] [page break before] 写在段落上的段前分页
+[p35]  [section break: the section above is portrait, 21.0×29.7 cm; the next begins on a new page]
+[p36] # 第三章 投标文件格式
+[p37] [page break before] {表单标题} 一、投标函
+[p38] 投标人名称：          （盖章）
+[p39] 地址：          电话：          传真：        
+[p40] 法定代表人：          （签字）
+[p41] 日期：        年
+[p42] 统一社会信用代码：【待填：统一社会信用代码】
+[p43] 户名：        	（开户行）
+[p44] [page break before] {表单标题} 二、法定代表人身份证明
+[t3] table 2 rows × 4 columns
+| 姓名 |          | 职务 |          |
+| --- | --- | --- | --- |
+| 身份证号 |          |
+[p45] 日期：    年  月  日
+[p46]  [section break: the section above is portrait, 21.0×29.7 cm; the next begins on a new page]
+[p47] [page break before] {表单标题} 三、技术偏离表
+[t4] table 3 rows × 6 columns
+| 序号 | 名称 | 招标文件要求 | 投标响应 | 偏离情况 | 说明 |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 服务器 | CPU 不少于 28 核 | 【待填：响应内容】<br>控件里的旧字<br>[nested table: 嵌套表内容 \| 不要动]<br> | … |  |
+| 2 | 存储 | 容量不少于 100TB |  |  | 控件里和嵌套表在一起的字<br>[nested table: 控件里的嵌套表 \| 也不要动]<br><br> |
+[p48]  [section break: the section above is landscape, 29.7×21.0 cm; the next begins on a new page]
+[p49] [page break before] {表单标题} 四、货物说明一览表
+[t5] table 3 rows × 5 columns
+| 序号 | 货物名称 | 品牌 | 型号 | 数量 |
+| --- | --- | --- | --- | --- |
+| 1 | … | … | … | □ 满足 |
+|  | 合计 |  |  |  |
+[p50] [page break before] {表单标题} 五、技术偏离证明材料
+[p51] [image: 原图A 5.3×4.0 cm]
+[p52] 图 A 原有的图题
+[p53] [image: 原图A-副本 5.3×4.0 cm]
+[p54] [image: 两张图的组合 5.3×2.0 cm]
+[p55] # 第四章 合同条款
+[p56] 合同条款正文一。
+[p57] 合同条款正文二。 [section break: the section above is portrait, 21.0×29.7 cm; the next begins on a new page]
+[p58] 附件：评分办法
+[p59] 附件正文。
+
+Bookmarks:
+- _Toc000000001: p2
+- 跨段书签: p10–p38
+- _cell_mark: t4
