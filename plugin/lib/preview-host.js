@@ -152,37 +152,57 @@ export async function startPreview ({ root, host, pins, logger }) {
   }
 
   const hasHostSync = typeof host?.syncPins === 'function'
-  let lastMovedKey = ''
+  let syncedKey = '0:'
+  let syncInFlight = null
+
+  function pinSyncKey (snap) {
+    return snap.rev + ':' + snap.items.map((x) => `${x.id}:${isMoved(x) ? 1 : 0}`).join(',')
+  }
 
   async function syncWorkspacePins () {
     if (!hasHostSync) return
-    const snap = pins.snapshot(WORKSPACE)
-    const items = snap.items.map((p) => {
-      const moved = isMoved(p)
-      return {
-        id: p.id,
-        path: p.path,
-        where: p.where,
-        quote: p.quote,
-        extra: p.extra,
-        note: p.note,
-        moved,
-        ...(p.image && p.mediaType ? { imageBase64: p.image.toString('base64'), mediaType: p.mediaType } : {})
+    if (syncInFlight) return syncInFlight
+    syncInFlight = (async () => {
+      for (;;) {
+        const snap = pins.snapshot(WORKSPACE)
+        const items = snap.items.map((p) => {
+          const moved = isMoved(p)
+          return {
+            id: p.id,
+            path: p.path,
+            where: p.where,
+            quote: p.quote,
+            extra: p.extra,
+            note: p.note,
+            moved,
+            ...(p.image && p.mediaType ? { imageBase64: p.image.toString('base64'), mediaType: p.mediaType } : {})
+          }
+        })
+        const sentKey = snap.rev + ':' + items.map((x) => `${x.id}:${x.moved ? 1 : 0}`).join(',')
+        if (sentKey === syncedKey) return
+        try {
+          const r = await host.syncPins({ rev: snap.rev, items })
+          if (r && r.ok === false) {
+            logger?.warn?.(`quire preview: syncPins refused: ${r.reason}`)
+            return
+          }
+          syncedKey = sentKey
+        } catch (err) {
+          logger?.warn?.(`quire preview: syncPins failed: ${err?.message ?? err}`)
+          return
+        }
+        if (pinSyncKey(pins.snapshot(WORKSPACE)) === syncedKey) return
       }
+    })().finally(() => {
+      syncInFlight = null
     })
-    lastMovedKey = snap.rev + ':' + items.map((x) => `${x.id}:${x.moved ? 1 : 0}`).join(',')
-    try {
-      const r = await host.syncPins({ rev: snap.rev, items })
-      if (r && r.ok === false) logger?.warn?.(`quire preview: syncPins refused: ${r.reason}`)
-    } catch (err) {
-      logger?.warn?.(`quire preview: syncPins failed: ${err?.message ?? err}`)
-    }
+    return syncInFlight
   }
 
   const offClearPins = typeof host?.onClearPins === 'function'
     ? host.onClearPins(() => {
-        pins.clear(WORKSPACE)
-        lastMovedKey = ''
+        const cleared = pins.clear(WORKSPACE)
+        syncedKey = `${cleared.rev}:`
       })
     : undefined
 
@@ -196,10 +216,7 @@ export async function startPreview ({ root, host, pins, logger }) {
       try { st = fs.statSync(abs) } catch {}
       if (hasHostSync) {
         const snap = pins.snapshot(WORKSPACE)
-        if (snap.items.length) {
-          const curKey = snap.rev + ':' + snap.items.map((x) => `${x.id}:${isMoved(x) ? 1 : 0}`).join(',')
-          if (curKey !== lastMovedKey) void syncWorkspacePins()
-        }
+        if (pinSyncKey(snap) !== syncedKey) void syncWorkspacePins()
       }
       const waiting = pins.list(WORKSPACE)
       return { version: st ? `${st.mtimeMs}:${st.size}` : null, pins: { rev: waiting.rev, count: waiting.items.length } }

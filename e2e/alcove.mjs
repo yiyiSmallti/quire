@@ -559,14 +559,53 @@ return {
 
   err = await attempt(async () => {
     fs.rmSync(log, { force: true })
-    const again = await d.start('quire-alcove', ws, model, cleanup, { QUIRE_E2E_HOST_LOG: log })
-    const r2 = await waitLog(log, (l) => l.method === 'registerPreview')
-    await again.stop()
-    const m = /^http:\/\/127\.0\.0\.1:(\d+)\/([0-9a-f]{32})\/\?file=\{path\}$/.exec(r2.args?.url ?? '')
-    if (!m) throw new Error(`登记的是 ${JSON.stringify(r2.args)}`)
-    if (m[2] === token) throw new Error('两次启动的令牌一样')
+    const again = await d.start('quire-alcove', ws, model, cleanup, { QUIRE_E2E_HOST_LOG: log, QUIRE_E2E_HOST_SYNC: '1' })
+    try {
+      const r2 = await waitLog(log, (l) => l.method === 'registerPreview')
+      const m = /^http:\/\/127\.0\.0\.1:(\d+)\/([0-9a-f]{32})\/\?file=\{path\}$/.exec(r2.args?.url ?? '')
+      if (!m) throw new Error(`登记的是 ${JSON.stringify(r2.args)}`)
+      if (m[2] === token) throw new Error('两次启动的令牌一样')
+      const p2 = +m[1]
+      const b2 = `/${m[2]}/`
+      const h2 = { origin: `http://127.0.0.1:${p2}` }
+
+      // Verify syncPins retry on failure: both when adding a pin AND when clearing to empty!
+      fs.writeFileSync(log + '.refuse-sync', 'temporary bridge error')
+      const addRes = await request(p2, 'POST', b2 + 'api/quire/pins', {
+        headers: h2,
+        body: { op: 'add', pin: { path: DOC, where: '[p1]', note: '重试验证标注' } }
+      })
+      if (addRes.status !== 200 || addRes.json?.items?.length !== 1) throw new Error(`add 返回 ${addRes.status}`)
+      // Wait for initial refused syncPins attempt
+      await waitLog(log, (l) => l.method === 'syncPins' && l.args?.items?.length === 1, 5000)
+      fs.rmSync(log + '.refuse-sync', { force: true })
+      const beforeRetryCount = hostLog(log).filter((l) => l.method === 'syncPins').length
+      await request(p2, 'POST', b2 + 'api/quire/stat', { headers: h2, body: { path: DOC } })
+      await waitLog(log, (l) => l.method === 'syncPins' && hostLog(log).filter((x) => x.method === 'syncPins').length > beforeRetryCount, 5000)
+
+      // Once synced, an idle stat must NOT re-send syncPins
+      await sleep(100)
+      const steadyCount = hostLog(log).filter((l) => l.method === 'syncPins').length
+      await request(p2, 'POST', b2 + 'api/quire/stat', { headers: h2, body: { path: DOC } })
+      await sleep(100)
+      if (hostLog(log).filter((l) => l.method === 'syncPins').length !== steadyCount) {
+        throw new Error('已同步成功后空闲 stat 仍在重复发送 syncPins')
+      }
+
+      // Now fail syncPins on clear (empty items) and verify stat retries clearing too!
+      fs.writeFileSync(log + '.refuse-sync', 'temporary bridge error on clear')
+      await request(p2, 'POST', b2 + 'api/quire/pins', { headers: h2, body: { op: 'clear' } })
+      await waitLog(log, (l) => l.method === 'syncPins' && Array.isArray(l.args?.items) && l.args.items.length === 0, 5000)
+      const failedClearCount = hostLog(log).filter((l) => l.method === 'syncPins').length
+      fs.rmSync(log + '.refuse-sync', { force: true })
+      await request(p2, 'POST', b2 + 'api/quire/stat', { headers: h2, body: { path: DOC } })
+      await waitLog(log, (l) => l.method === 'syncPins' && hostLog(log).filter((x) => x.method === 'syncPins').length > failedClearCount && l.args?.items?.length === 0, 5000)
+    } finally {
+      fs.rmSync(log + '.refuse-sync', { force: true })
+      await again.stop()
+    }
   })
-  s.step('重启后令牌换了（Q4）', err)
+  s.step('重启后令牌换了，且 syncPins 失败时后续 stat 自动补发（含清空至 0 条，Q4）', err)
 
   // ---- The package (Q30).
   err = await attempt(async () => {
