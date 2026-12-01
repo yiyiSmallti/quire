@@ -1398,7 +1398,9 @@ function indentOf (p) {
 
 // opts.imageSrc(part, bytes), when given, names each picture of the body
 // by an address (or undefined for none) instead of carrying the whole
-// picture inline as a data: URI.
+// picture inline as a data: URI. opts.full adds what tools reading the
+// whole document need (see readDocx); without it the model is the
+// editor's.
 export function docxUiModel (buf, opts = {}) {
   const pkg = Package.fromBuffer(buf)
   const m = new Model(pkg)
@@ -1408,9 +1410,7 @@ export function docxUiModel (buf, opts = {}) {
   const numbering = {}
   const looks = {}
   const look = (id) => { const k = id ?? ''; if (!(k in looks)) looks[k] = styleLook(m, id); return k }
-  // A second argument { full: true } adds what tools reading the whole
-  // document need (see readDocx); without it the model is the editor's.
-  const numbers = arguments[1]?.full === true ? numberAll(m) : undefined
+  const numbers = opts.full === true ? numberAll(m) : undefined
   const para = (b) => {
     const p = b.node
     const style = xpath(p, 'w:pPr', 'w:pStyle')?.attrs['w:val'] ?? null
