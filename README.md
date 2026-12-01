@@ -104,11 +104,12 @@ Alcove 没有 dsh web，对话旁边有一个窗格。Quire 在 Alcove 里运行
 
 | 部分 | 位置 | 说明 |
 | --- | --- | --- |
-| dsh bundle | `plugin/lib/` | 工具注册（`index.js`）、路径与原子写（`files.js`）、预览页（`render.js`）；自带 zip（`zip.js`）与保真 XML（`xml.js`）、OPC 包模型（`pkg.js`）、Markdown 子集（`md.js`）、三种格式（`docx.js`、`xlsx.js`、`pptx.js`）和公式求值器（`formula.js`） |
+| dsh bundle | `plugin/lib/` | 工具注册（`index.js`）、路径与原子写（`files.js`）、预览页（`render.js`）；自带 zip（`zip.js`）与保真 XML（`xml.js`）、OPC 包模型（`pkg.js`）、Markdown 子集（`md.js`）、三种格式（`docx.js`、`xlsx.js`、`pptx.js`）、公式求值器（`formula.js`）、自动编号的文字（`listnum.js`）和符号字体的字符表（`symbol.js`） |
+| 给别的插件用的 Word 引擎 | `docs/engine-failure-modes.md` | `docx.js` 只吃字节，别的插件可以把它和它引用的文件拷进自己的包来读、改 Word；这一页写怎么调、可能怎么错、哪条测试拦它 |
 | 插件包 `@precinct/quire` | `plugin/package.json` | `dsh.bundle.patch` 把 bundle 装进 profile，`dsh.client` 声明 web 客户端模块 |
 | 网页编辑器 | `plugin/lib/client.js`、`plugin/lib/ui-host.js` | `dsh.client` 声明的 web 客户端模块，接管侧边栏的文档预览；Host 侧在 Connection 的 `/api/quire/open\|save\|undo\|redo\|print` 上读写文件 |
 | Alcove 里的预览 | `plugin/lib/preview-host.js`、`plugin/lib/preview/` | 本机页面服务（只读打开、按地址取图、标注、查文件变没变），和包着 `client.js` 的独立页面；`preview/` 里带 React 18.3.1 的运行文件（MIT，见 `LICENSE-react`） |
-| 端到端测试 | `e2e/` | `run.mjs` 入口，`vanilla.mjs`、`web.mjs`、`alcove.mjs` 三组用例，`gen/` 生成测试文件，`fake-alcove/` 是代替 Alcove bridge 的假宿主，报告写在 `e2e/report/`；`shots.mjs` 拍 README 截图到 `docs/images/` |
+| 端到端测试 | `e2e/` | `run.mjs` 入口，`vanilla.mjs`、`web.mjs`、`alcove.mjs`、`engine.mjs` 四组用例，`gen/` 生成测试文件，`fake-alcove/` 是代替 Alcove bridge 的假宿主，`probe/` 是 `engine` 用的探针插件，报告写在 `e2e/report/`；`shots.mjs` 拍 README 截图到 `docs/images/` |
 | 市场索引 | `market/index.json` | dsh 插件市场索引 |
 
 ## 测试
@@ -119,7 +120,7 @@ Alcove 没有 dsh web，对话旁边有一个窗格。Quire 在 Alcove 里运行
 node e2e/run.mjs
 ```
 
-只跑一组时加 `vanilla`、`web` 或 `alcove`。报告、生成的文件、预览页和截图写在 `e2e/report/`（`quire-e2e.md`）。
+只跑一组时加 `vanilla`、`web`、`alcove` 或 `engine`。报告、生成的文件、预览页和截图写在 `e2e/report/`（`quire-e2e.md`）。
 
 - **vanilla**：真实 dsh（sdk 模板 + 本包），假模型在一个回合里新建、读回、编辑三种文件，改一份别的程序写的 .docx，给表格插行加图表、给文档加批注、处理别人的修订、改 SmartArt 和组合里的文字，导出预览，并验证沙箱、错误提示；生成的文件再交给不经本插件的读者核对（textutil、Quick Look、unzip，装了的话还有 python-docx / openpyxl）。
 - **web**：真实 dsh web（web 模板 + 本包），无头 Chrome 像人一样在侧边栏里编辑三种文件，每一步解开磁盘上的文件核对：
@@ -129,6 +130,7 @@ node e2e/run.mjs
   - 标注：在三种文件上框选标注，核对截图、默认收起的标注胶囊与编辑器里的标记，展开后改写、移除卡片再发送一条消息，核对模型在同一轮收到附带的标注和截图。
   - 大文件：2 万行公式表格（含 71 个函数核对）、长文档（导航窗格跳转与折叠）、120 页演示文稿的打开、编辑与用时。
 - **alcove**：真实 dsh（sdk 模板 + 假宿主 + 本包），假宿主提供 `alcoveHost` 并记下 Quire 请它做的事；无头 Chrome 当窗格。核对：没有 `alcoveHost` 时不起服务；登记的地址、只监听本机、令牌和来源的检查、只开工作区里的 Word 文件、只读；图按地址取；页面在宽窄两种窗格里的样子；文件变了原地换内容、写标注时不换；标注显示在顶上并由下一条消息带走；`office_preview` 请宿主开窗格；运行时退出后页面的提示。可能失败的方式列在 `e2e/alcove.mjs` 开头，逐条对应步骤。
+- **engine**：真实 dsh（sdk 模板 + 本包 + 一个带着引擎文件拷贝的探针插件），假模型让探针像别的插件那样直接调 Word 引擎：读出自动编号、符号字体、分节和书签，在一块或一格里按位置替换，整格写入，建书签，删一段范围并收拾分节，按文档的样式插表格，复制表格行，按版心插图、换图。每条断言对应 `docs/engine-failure-modes.md` 里的一种失败方式；默认输出拿上一版引擎的结果（`e2e/gen/golden/`）逐字比。
 
 README 的截图用 `node e2e/shots.mjs` 重拍：示例工作区由 `e2e/gen/demo.mjs` 生成，图写到 `docs/images/`。
 

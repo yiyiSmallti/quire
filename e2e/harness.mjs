@@ -273,8 +273,9 @@ export class Dsh {
   }
 
   // turn runs one dsh session turn in cwd with the fake model, over the SDK
-  // protocol on stdio. It returns dsh's stderr and the error, if any.
-  async turn (profile, cwd, model, prompt) {
+  // protocol on stdio. It returns dsh's stderr and the error, if any. A run
+  // with several turns gives each its own session.
+  async turn (profile, cwd, model, prompt, session = 'main-quire-e2e') {
     const [cmd, ...rest] = this.argv('--profile', profile)
     const child = spawn(cmd, rest, {
       cwd,
@@ -297,8 +298,8 @@ export class Dsh {
     const deadline = Date.now() + 4 * 60 * 1000
     const err = await attempt(async () => {
       await conn.call('initialize', { cwd, provider: 'deepseek-official', model: 'deepseek-flash' }, deadline)
-      await conn.call('session/prompt', { sessionId: 'main-quire-e2e', contentBlocks: [{ type: 'text', text: prompt }] }, deadline)
-      await conn.call('session/wait', { sessionId: 'main-quire-e2e' }, deadline)
+      await conn.call('session/prompt', { sessionId: session, contentBlocks: [{ type: 'text', text: prompt }] }, deadline)
+      await conn.call('session/wait', { sessionId: session }, deadline)
     })
     await conn.call('shutdown', null, Date.now() + 5000).catch(() => {})
     const timer = setTimeout(() => child.kill('SIGKILL'), 8000)
@@ -544,6 +545,40 @@ export function chart (file, bars = [[60, [0x44, 0x72, 0xc4]], [95, [0x44, 0x72,
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
     chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(rows)), chunk('IEND', Buffer.alloc(0))
   ]))
+}
+
+// plainModel writes a document model for comparing: pictures ride in it
+// as data: URIs, whose bytes are checked against the file itself, so here
+// each becomes a placeholder.
+export const plainModel = (model) => JSON.stringify(model, (k, v) => (k === 'src' && typeof v === 'string' && v.startsWith('data:') ? '<picture>' : v), 1) + '\n'
+
+// png makes a picture of w × h pixels: paint(x, y) gives [r, g, b].
+export function png (w, h, paint) {
+  const rows = Buffer.alloc((w * 3 + 1) * h)
+  for (let y = 0; y < h; y++) {
+    const o = y * (w * 3 + 1)
+    for (let x = 0; x < w; x++) {
+      const c = paint(x, y)
+      rows[o + 1 + x * 3] = c[0]; rows[o + 2 + x * 3] = c[1]; rows[o + 3 + x * 3] = c[2]
+    }
+  }
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4)
+    len.writeUInt32BE(data.length)
+    const td = Buffer.concat([Buffer.from(type, 'latin1'), data])
+    const crc = Buffer.alloc(4)
+    crc.writeUInt32BE(zlib.crc32(td))
+    return Buffer.concat([len, td, crc])
+  }
+  const ihdr = Buffer.alloc(13)
+  ihdr.writeUInt32BE(w, 0)
+  ihdr.writeUInt32BE(h, 4)
+  ihdr[8] = 8 // bit depth
+  ihdr[9] = 2 // RGB
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(rows)), chunk('IEND', Buffer.alloc(0))
+  ])
 }
 
 // packPlugin packs ../plugin as npm would publish it (package/…), without

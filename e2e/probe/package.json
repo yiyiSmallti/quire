@@ -1,0 +1,25 @@
+{
+  "name": "@precinct/quire-engine-probe",
+  "version": "0.0.1",
+  "description": "End-to-end fixture: a dsh plugin that carries a copy of quire's Word engine and calls it, the way a plugin built on the engine does.",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "cordis.patch.yml"
+  ],
+  "engines": {
+    "dsh": ">=0.2.1-rc.5 <0.3.0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}
