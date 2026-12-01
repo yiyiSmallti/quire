@@ -82,6 +82,23 @@ export function createPinStore () {
       s.items = []
       return bump(sid, s)
     },
+    // consume drops only the pins whose id and text fields match an entry in
+    // ackItems, retaining any annotations added or edited while a turn started.
+    consume (sid, ackItems) {
+      const s = sessions.get(sid)
+      if (!s || !Array.isArray(ackItems) || !ackItems.length) return out(sid)
+      const byId = new Map(ackItems.filter((x) => x?.id).map((x) => [x.id, x]))
+      const before = s.items.length
+      s.items = s.items.filter((p) => {
+        const a = byId.get(p.id)
+        if (!a) return true
+        return p.note !== (a.note ?? '') ||
+          p.where !== (a.where ?? '') ||
+          p.quote !== (a.quote ?? '') ||
+          p.extra !== (a.extra ?? '')
+      })
+      return s.items.length === before ? out(sid) : bump(sid, s)
+    },
     // take hands the pins over to a step and forgets them.
     take (sid) {
       const s = sessions.get(sid)

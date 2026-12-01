@@ -200,7 +200,12 @@ export async function startPreview ({ root, host, pins, logger }) {
   }
 
   const offClearPins = typeof host?.onClearPins === 'function'
-    ? host.onClearPins(() => {
+    ? host.onClearPins((ack) => {
+        if (Array.isArray(ack?.items) && ack.items.length > 0) {
+          pins.consume(WORKSPACE, ack.items)
+          syncedKey = pinSyncKey(pins.snapshot(WORKSPACE))
+          return
+        }
         const cleared = pins.clear(WORKSPACE)
         syncedKey = `${cleared.rev}:`
       })
