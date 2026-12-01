@@ -36,6 +36,10 @@ export function createPinStore () {
   }
   return {
     list: out,
+    snapshot (sid) {
+      const s = sessions.get(sid)
+      return { rev: s?.rev ?? 0, items: s?.items ? [...s.items] : [] }
+    },
     add (sid, p) {
       const s = slot(sid)
       if (s.items.length >= MAX_PINS) return out(sid)

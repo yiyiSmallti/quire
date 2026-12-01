@@ -146,6 +146,46 @@ export async function startPreview ({ root, host, pins, logger }) {
     return version
   }
 
+  function isMoved (pin) {
+    if (!pin.version) return false
+    try { return nowOf(locate(pin.path)) !== pin.version } catch { return true }
+  }
+
+  const hasHostSync = typeof host?.syncPins === 'function'
+  let lastMovedKey = ''
+
+  async function syncWorkspacePins () {
+    if (!hasHostSync) return
+    const snap = pins.snapshot(WORKSPACE)
+    const items = snap.items.map((p) => {
+      const moved = isMoved(p)
+      return {
+        id: p.id,
+        path: p.path,
+        where: p.where,
+        quote: p.quote,
+        extra: p.extra,
+        note: p.note,
+        moved,
+        ...(p.image && p.mediaType ? { imageBase64: p.image.toString('base64'), mediaType: p.mediaType } : {})
+      }
+    })
+    lastMovedKey = snap.rev + ':' + items.map((x) => `${x.id}:${x.moved ? 1 : 0}`).join(',')
+    try {
+      const r = await host.syncPins({ rev: snap.rev, items })
+      if (r && r.ok === false) logger?.warn?.(`quire preview: syncPins refused: ${r.reason}`)
+    } catch (err) {
+      logger?.warn?.(`quire preview: syncPins failed: ${err?.message ?? err}`)
+    }
+  }
+
+  const offClearPins = typeof host?.onClearPins === 'function'
+    ? host.onClearPins(() => {
+        pins.clear(WORKSPACE)
+        lastMovedKey = ''
+      })
+    : undefined
+
   const api = {
     open: (body) => open(body.path),
     // stat is what the page asks every two seconds: has the file changed,
@@ -154,19 +194,40 @@ export async function startPreview ({ root, host, pins, logger }) {
       const abs = locate(body.path)
       let st
       try { st = fs.statSync(abs) } catch {}
+      if (hasHostSync) {
+        const snap = pins.snapshot(WORKSPACE)
+        if (snap.items.length) {
+          const curKey = snap.rev + ':' + snap.items.map((x) => `${x.id}:${isMoved(x) ? 1 : 0}`).join(',')
+          if (curKey !== lastMovedKey) void syncWorkspacePins()
+        }
+      }
       const waiting = pins.list(WORKSPACE)
       return { version: st ? `${st.mtimeMs}:${st.size}` : null, pins: { rev: waiting.rev, count: waiting.items.length } }
     },
-    pins (body) {
+    async pins (body) {
       if (body.op === 'add') {
         // The version the page shows is the one the pin's numbers are from.
         let version
         try { version = files.get(locate(body.pin?.path))?.version } catch {}
-        return pins.add(WORKSPACE, { ...body.pin, version })
+        const res = pins.add(WORKSPACE, { ...body.pin, version })
+        await syncWorkspacePins()
+        return res
       }
-      if (body.op === 'edit') return pins.edit(WORKSPACE, String(body.id ?? ''), body.note)
-      if (body.op === 'remove') return pins.remove(WORKSPACE, { id: typeof body.id === 'string' ? body.id : '', path: typeof body.path === 'string' ? body.path : '' })
-      if (body.op === 'clear') return pins.clear(WORKSPACE)
+      if (body.op === 'edit') {
+        const res = pins.edit(WORKSPACE, String(body.id ?? ''), body.note)
+        await syncWorkspacePins()
+        return res
+      }
+      if (body.op === 'remove') {
+        const res = pins.remove(WORKSPACE, { id: typeof body.id === 'string' ? body.id : '', path: typeof body.path === 'string' ? body.path : '' })
+        await syncWorkspacePins()
+        return res
+      }
+      if (body.op === 'clear') {
+        const res = pins.clear(WORKSPACE)
+        await syncWorkspacePins()
+        return res
+      }
       return pins.list(WORKSPACE)
     },
     // external is the page's "用 Word 打开": Alcove opens the file with its
@@ -264,17 +325,18 @@ export async function startPreview ({ root, host, pins, logger }) {
       const r = await host.openPane({ url: address(rel) })
       return r?.ok ? { ok: true } : { ok: false, reason: String(r?.reason ?? 'Alcove did not answer') }
     },
-    // shared is how injectPins takes the workspace's pins: its bucket, and
-    // moved, which says whether the file changed after a pin was made (its
-    // numbers may then point elsewhere).
-    shared: {
-      bucket: WORKSPACE,
-      moved (pin) {
-        if (!pin.version) return false
-        try { return nowOf(locate(pin.path)) !== pin.version } catch { return true }
-      }
-    },
+    // shared is how injectPins takes the workspace's pins when the host has
+    // no syncPins channel of its own; when host.syncPins is present, Alcove
+    // delivers workspace pins across every runtime (dsh, Index, Pi, Codex)
+    // and sends pins.clear back, so dsh must not consume WORKSPACE a second time.
+    shared: hasHostSync
+      ? undefined
+      : {
+          bucket: WORKSPACE,
+          moved: isMoved
+        },
     close () {
+      offClearPins?.()
       server.close()
       server.closeAllConnections?.()
     }
