@@ -49,7 +49,7 @@ dsh plugin --profile <profile> add plugin/precinct-quire-0.1.2.tgz
 | `pptx_create` / `pptx_edit` | 标题页、章节页、要点页、两栏页、空白页，可带表格、图片、备注；替换文字、改形状文字（含 SmartArt 节点和组合里的形状）、加页（用文件自己的版式）、复制、删除、移动、改备注 |
 | `office_preview` | 把预览写成 HTML 文件并返回路径；在 Alcove 里，工作区里的 Word 文件改为请 Alcove 在对话旁的窗格里打开预览 |
 
-写入是原子的（同目录临时文件再 rename），遵守 dsh 的沙箱策略（`read-only` 不写，`workspace-write` 只写工作区内）；文件被 Office 打开着（有 `~$` 锁文件）时拒绝修改，提示先关掉。
+写入是原子的（同目录临时文件再 rename），遵守 dsh 的沙箱策略（`read-only` 不写，`workspace-write` 只写工作区内）；文件被 Office 打开着（有 `~$` 锁文件）时拒绝修改，提示先关掉。交给工具的文字里如果带着 XML 放不进去的控制字符（模型的回答里偶尔会有），写文件时去掉，垂直制表符和换页符换成空格；不去掉的话 Office 会拒绝打开整个文件。
 
 ## dsh web 编辑器
 

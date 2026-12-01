@@ -495,6 +495,44 @@ export function partsLike (file, prefix) {
   } catch { return '' }
 }
 
+// XML 1.0 holds tab, line feed, carriage return, U+0020 to U+D7FF, U+E000
+// to U+FFFD and the planes above; one character outside that set and a
+// part is not XML any more. badXml lists the XML parts of an Office file
+// that have such characters and, where xmllint (libxml2, a reader that is
+// not quire) is installed, the parts it refuses. work is a folder to unpack
+// into.
+const NOT_XML = /[^\x09\x0A\x0D\x20-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu
+export async function badXml (file, work) {
+  const bad = []
+  const dir = fs.mkdtempSync(path.join(work, 'xml-'))
+  const lint = which('xmllint')
+  let parts = 0
+  for (const e of unzip(fs.readFileSync(file))) {
+    if (!/\.(xml|rels|vml)$/.test(e.name)) continue
+    const data = e.data()
+    const odd = [...new Set(data.toString('utf8').match(NOT_XML) ?? [])].map((c) => 'U+' + c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0'))
+    if (odd.length) bad.push(`${e.name} 里有 ${odd.join('、')}`)
+    if (lint) {
+      const flat = path.join(dir, `${parts}.xml`)
+      fs.writeFileSync(flat, data)
+      try { await run({}, dir, lint, ['--noout', flat]) } catch (err) { bad.push(`xmllint 读不了 ${e.name}：${clip(String(err.out ?? err.message).split('\n')[0], 120)}`) }
+    }
+    parts++
+  }
+  return { bad, parts, lint: !!lint }
+}
+
+// ODD is text with everything that is hard to put into an XML part: four
+// control characters, U+FFFE and U+FFFF, which no part can hold; vertical
+// tab and form feed, which no part can hold either but which stand for a
+// break; half of a surrogate pair on its own; and three kinds a careless
+// cure would take along: a private-use character, one beyond the basic
+// plane, and U+FFFD. EVEN is what has to be left of it: the first group
+// gone, vertical tab and form feed a space each, the lone half U+FFFD,
+// the last three still there.
+export const ODD = '甲\x00\x01\x08\x1F乙丙\x0B丁\x0C戊己\u{FFFE}\u{FFFF}庚辛\u{D83D}壬\u{E000}\u{1F600}\u{FFFD}癸'
+export const EVEN = '甲乙丙 丁 戊己庚辛\u{FFFD}壬\u{E000}\u{1F600}\u{FFFD}癸'
+
 // waitFile waits until the part satisfies every condition (the editor
 // saves on its own, a moment after the change).
 export async function waitFile (file, part, ...conds) {

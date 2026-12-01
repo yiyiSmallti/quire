@@ -9,7 +9,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import {
-  Cleanup, Dsh, E2E, ROOT, check, clip, findDsh, keep, packDir, packPlugin, plainModel, png,
+  Cleanup, Dsh, E2E, EVEN, ODD, ROOT, badXml, check, clip, findDsh, keep, packDir, packPlugin, plainModel, png,
   quireTools, run, shortTemp, startModel, tail, unzip, which, zipPart
 } from './harness.mjs'
 
@@ -368,6 +368,15 @@ async function suite (s, cleanup) {
       'r-many': ui('tender.docx', 'r-many.docx', [{ op: 'replace', within: B.B, find: SP(8), replace: 'x' }]),
       'r-none': ui('tender.docx', 'r-none.docx', [{ op: 'replace', within: B.A, find: '没有这段字', replace: 'x' }]),
       'r-xml': ui('tender.docx', 'r-xml.docx', [{ op: 'replace', within: B.A, find: SP(10), replace: 'A<B&C' }]),
+      'x-odd': ui('tender.docx', 'x-odd.docx', [
+        { op: 'replace', within: B.A, find: SP(10), replace: ODD },
+        { op: 'picture', after: M.capA, src: 'small.png', alt: `图${ODD}` }
+      ]),
+      'x-pair': ui('tender.docx', 'x-pair.docx', [
+        { op: 'replace', within: B.A, find: SP(10), replace: 'a\u{1F600}b\u{1F600}c' },
+        { op: 'track', on: true },
+        { op: 'para', block: B.A, runs: [{ t: 'text', text: '投标人名称：a\u{1F601}b\u{1FA00}c（盖章）' }] }
+      ]),
       'r-paras': ui('tender.docx', 'r-paras.docx', [
         { op: 'cell', table: M.tDev, row: 2, col: 4, paras: ['第一段：满足', [{ text: '★', b: true }, { text: '第二段带标记' }], [{ text: '【待确认】', highlight: 'yellow' }]] },
         { op: 'cell', table: M.tDev, row: 3, col: 4, paras: ['空格子里写的字'] }
@@ -512,6 +521,45 @@ async function suite (s, cleanup) {
     same(textOf(done('r-xml').refs[B.A]), '投标人名称：A<B&C（盖章）', '这一段的文字')
     if (escaped instanceof Error) throw escaped
     must(escaped === undefined || escaped.includes('投标人名称：A<B&C（盖章）'), 'textutil 读回的不同')
+  })
+  // Characters a part cannot hold (section 8 of the list): the file written
+  // from ODD is checked part by part, by this run's reader and by textutil.
+  let oddParts = { bad: ['没有写出 x-odd.docx'], parts: 0, lint: false }
+  let oddRead
+  if (fs.existsSync(at('x-odd.docx'))) {
+    oddParts = await badXml(at('x-odd.docx'), work).catch((e) => ({ bad: [e.message], parts: 0, lint: false }))
+    if (which('textutil')) oddRead = await run({}, ws, 'textutil', ['-convert', 'txt', '-stdout', 'x-odd.docx']).catch((e) => e)
+  }
+  const oddText = () => textOf(done('x-odd').refs[B.A])
+  T('X1', '新文字里 XML 放不进去的字符不进文件，其余的字都在', () => {
+    must(!oddParts.bad.length, oddParts.bad.join('；'))
+    must(oddText().startsWith('投标人名称：甲乙丙') && oddText().includes('戊己庚辛'), `这一段的文字：${JSON.stringify(oddText())}`)
+    if (oddRead instanceof Error) throw oddRead
+    must(oddRead === undefined || oddRead.includes(`投标人名称：${EVEN}（盖章）`), `textutil 读回的不同：${JSON.stringify(clip(String(oddRead), 300))}`)
+    return `${oddParts.parts} 个部件` + (oddParts.lint ? '，xmllint（libxml2）逐个读过' : '；本机没有 xmllint，只查了字符')
+  })
+  T('X2', '属性里的同样处理：图的替代文字', () => {
+    const alts = Object.keys(pictures(done('x-odd'))).filter((a) => a.startsWith('图甲'))
+    same(JSON.stringify(alts), JSON.stringify([`图${EVEN}`]), '替代文字')
+  })
+  T('X3', '私用区的字、基本平面之外的字和 U+FFFD 没有被一起去掉', () => {
+    must(oddText().includes('壬\u{E000}\u{1F600}\u{FFFD}癸'), `这一段的文字：${JSON.stringify(oddText())}`)
+  })
+  T('X4', '垂直制表符和换页符各换成一个空格', () => {
+    must(oddText().includes('丙 丁 戊'), `这一段的文字：${JSON.stringify(oddText())}`)
+    same(oddText(), `投标人名称：${EVEN}（盖章）`, '整段')
+  })
+  T('X7', '半个代理对写成 U+FFFD，没有被悄悄去掉', () => {
+    must(oddText().includes('辛\u{FFFD}壬'), `这一段的文字：${JSON.stringify(oddText())}`)
+  })
+  T('X10', '带修订的改动里，新旧两个字只差半个代理对：删掉的、插入的、留下的都是完整的字', () => {
+    const p = done('x-pair').refs[B.A]
+    const del = all(p, 'w:delText').map((n) => n.kids.map((k) => k.text ?? '').join('')).join('')
+    const ins = all(p, 'w:ins').map((n) => textOf(n)).join('')
+    same(del, '\u{1F600}b\u{1F600}', '删掉的文字')
+    same(ins, '\u{1F601}b\u{1FA00}', '插入的文字')
+    must(!xmlOf(p).includes('\u{FFFD}'), '这一段里有 U+FFFD')
+    must(textOf(p).startsWith('投标人名称：a') && textOf(p).endsWith('c（盖章）'), `留下的文字：${JSON.stringify(textOf(p))}`)
   })
   const marks = (doc) => ({ starts: all(doc.body, 'w:bookmarkStart'), ends: all(doc.body, 'w:bookmarkEnd') })
   const fontOf = (pr) => `${kid(pr, 'w:rFonts')?.attrs['w:eastAsia']} ${val(pr, 'w:sz')}`

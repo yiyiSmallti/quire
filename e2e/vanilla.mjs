@@ -7,7 +7,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { chromePath } from './chrome.mjs'
 import {
-  Cleanup, Dsh, E2E, REPORT, ROOT, check, chart, clip, findDsh, goList, keep, packPlugin,
+  Cleanup, Dsh, E2E, EVEN, ODD, REPORT, ROOT, badXml, check, chart, clip, findDsh, goList, keep, packPlugin,
   quireTools, run, shortTemp, startModel, tail, unzip, which
 } from './harness.mjs'
 
@@ -119,6 +119,26 @@ async function suite (s, cleanup) {
   const legacyBefore = fs.existsSync(legacy) ? fs.readFileSync(legacy) : Buffer.alloc(0)
   if (!s.step('准备工作区：图表图片、一个文本文件、一份别的程序（textutil）写的 .docx、一份带别人修订的 .docx、一份带 SmartArt 和组合的 .pptx', err, `legacy.docx ${legacyBefore.length} 字节`)) return
 
+  // Text that is hard to put into a file (docs/engine-failure-modes.md,
+  // section 8). What can go wrong when the text a tool is given has it:
+  //  - a control character, U+FFFE or U+FFFF goes into a part as it is: the
+  //    part is not XML any more and Word, Excel or PowerPoint refuses the
+  //    whole file; the same through an attribute (a picture's alternative
+  //    text, a comment's author, a sheet's name);
+  //  - the cure takes too much: private-use characters, characters beyond
+  //    the basic plane and U+FFFD have to stay, and half of a surrogate
+  //    pair becomes U+FFFD as it always did, it does not vanish;
+  //  - vertical tab and form feed, which stand for a break in text copied
+  //    from elsewhere, vanish and join two words: each becomes a space;
+  //  - only Word is looked after, or only new files, not edits;
+  //  - a sheet's name in the file is not the one the tool reports, so the
+  //    sheet is not found again; or, once cleaned, a name is empty or the
+  //    same as another sheet's, and the workbook has two sheets of one name;
+  //  - a formula's stored result was computed from the text before cleaning;
+  //  - text for a slide with Windows line ends (CR LF), a lone CR or the
+  //    Unicode line separator makes the tool throw.
+  // ODD (harness.mjs) has the characters; EVEN is what must be left of it.
+
   const script = [
     /* 0 */ call('docx_create', { file_path: 'report.docx', markdown: reportMD }),
     /* 1 */ call('office_read', { file_path: 'report.docx' }),
@@ -214,7 +234,30 @@ async function suite (s, cleanup) {
         { op: 'set_text', shape: 's3.3', text: '组合里改过的第二段' }
       ]
     }),
-    /* 28 */ call('office_read', { file_path: 'flow.pptx' })
+    /* 28 */ call('office_read', { file_path: 'flow.pptx' }),
+    /* 29 */ call('docx_create', { file_path: 'odd.docx', markdown: `# 怪字符\n\n正文：${ODD}。\n\n| 列 | 值 |\n| --- | --- |\n| 格子 | ${ODD} |\n\n![图${ODD}](chart.png)\n` }),
+    /* 30 */ call('docx_edit', {
+      file_path: 'odd.docx',
+      edits: [
+        { op: 'append', markdown: `追加：${ODD}。` },
+        { op: 'comment', block: 'p2', find: '正文', text: `批注：${ODD}`, author: `审${ODD}阅` }
+      ]
+    }),
+    /* 31 */ call('office_read', { file_path: 'odd.docx' }),
+    /* 32 */ call('xlsx_create', { file_path: 'odd.xlsx', sheets: [{ name: '表\x01一', rows: [['名称', '值'], [`格${ODD}`, 1]] }] }),
+    /* 33 */ call('xlsx_edit', { file_path: 'odd.xlsx', edits: [{ op: 'set', sheet: '表一', cell: 'A3', value: `改${ODD}` }, { op: 'add_sheet', name: '二\x0B表', rows: [[`新${ODD}`]] }] }),
+    /* 34 */ call('office_read', { file_path: 'odd.xlsx', sheet: '表一' }),
+    /* 35 */ call('pptx_create', { file_path: 'odd.pptx', slides: [{ title: `题${ODD}`, bullets: [`点${ODD}`], notes: `注${ODD}` }] }),
+    /* 36 */ call('pptx_edit', { file_path: 'odd.pptx', edits: [{ op: 'set_text', shape: 's1.2', text: `改${ODD}` }, { op: 'add_slide', slide: { title: `加${ODD}` } }] }),
+    /* 37 */ call('office_read', { file_path: 'odd.pptx' }),
+    /* 38 */ call('xlsx_create', { file_path: 'twin.xlsx', sheets: [{ name: 'A\x01', rows: [['x']] }, { name: 'A', rows: [['y']] }] }),
+    /* 39 */ call('xlsx_create', { file_path: 'blank.xlsx', sheets: [{ name: '\x01\x02', rows: [['x']] }] }),
+    /* 40 */ call('xlsx_edit', { file_path: 'odd.xlsx', edits: [{ op: 'rename_sheet', sheet: '二 表', name: '表\x01一' }] }),
+    /* 41 */ call('xlsx_edit', { file_path: 'odd.xlsx', edits: [{ op: 'rename_sheet', sheet: '二\x0B表', name: '三\x01表' }, { op: 'set', sheet: '三表', cell: 'B1', value: 'x\x01\x01\x01' }, { op: 'set', sheet: '三表', cell: 'C1', formula: '=LEN(B1)' }, { op: 'set', sheet: '三表', cell: 'D1', formula: '=B1="x"' }] }),
+    /* 42 */ call('office_read', { file_path: 'odd.xlsx', sheet: '三表' }),
+    /* 43 */ call('pptx_create', { file_path: 'lines.pptx', slides: [{ title: '换行', bullets: ['一'], notes: '第一行\r\n第二行\r第三行\u{2028}第四行' }] }),
+    /* 44 */ call('pptx_edit', { file_path: 'lines.pptx', edits: [{ op: 'set_text', shape: 's1.2', text: '甲\r\n乙' }] }),
+    /* 45 */ call('office_read', { file_path: 'lines.pptx' })
   ]
   if (!haveTextutil) {
     script[11] = call('office_read', { file_path: 'report.docx' })
@@ -311,14 +354,51 @@ async function suite (s, cleanup) {
   } catch (e) { saErr = e }
   s.step('SmartArt 的数据模型和 PowerPoint 存下的绘图都改了，子节点仍是缩进一级的段落', saErr, saNote)
 
+  // Characters an XML part cannot hold: what quire itself reads back.
+  ok(29, t[29].includes('Created '), 'X5　docx_create：正文、表格的格子和图的替代文字里带着 XML 放不进去的字符')
+  ok(30, t[30].includes('Edited '), 'X5　docx_edit：追加的文字、批注和批注的作者里带着同样的字符')
+  ok(31, t[31].includes(`正文：${EVEN}。`) && t[31].includes(`| 格子 | ${EVEN} |`) && t[31].includes(`[image: 图${EVEN}`) &&
+    t[31].includes(`追加：${EVEN}。`) && t[31].includes(`by 审${EVEN}阅`) && t[31].includes(`批注：${EVEN}`),
+  'X5　office_read（Word）：放不进去的字符没了，垂直制表符和换页符各成一个空格，私用区的字、表情和 U+FFFD 都在')
+  ok(32, t[32].includes('Created '), 'X5　xlsx_create：工作表名和格子里带着同样的字符')
+  ok(33, t[33].includes('set 表一!A3') && t[33].includes('added sheet 二 表'),
+    'X5 X6　xlsx_edit：按清过的名字找到了带着这种字符建的表；报出的新表名就是文件里的名字')
+  ok(34, t[34].includes('- 表一:') && t[34].includes('- 二 表:') && t[34].includes(`格${EVEN}`) && t[34].includes(`改${EVEN}`),
+    'X5 X6　office_read（Excel）：工作表名和格子里的字同样处理，列出的名字和工具报的相同')
+  ok(35, t[35].includes('1 slide(s)'), 'X5　pptx_create：标题、要点和备注里带着同样的字符')
+  ok(36, !t[36].includes('Error'), 'X5　pptx_edit：改的文字和新加的一页里带着同样的字符')
+  ok(37, t[37].includes(`题${EVEN}`) && t[37].includes(`改${EVEN}`) && t[37].includes(`注${EVEN}`) && t[37].includes(`加${EVEN}`),
+    'X5　office_read（PowerPoint）：标题、正文、备注和新的一页同样处理')
+  fails(38, t[38].includes('a sheet named "A" already exists'), 'X8　xlsx_create：两张表的名字只差一个控制字符，清过之后重名，报错')
+  fails(39, t[39].includes('is not a valid sheet name'), 'X8　xlsx_create：名字里全是控制字符，清过之后是空的，报错')
+  s.step('X8　这两次都没有写出文件', check(!fs.existsSync(path.join(ws, 'twin.xlsx')) && !fs.existsSync(path.join(ws, 'blank.xlsx')), 'twin.xlsx or blank.xlsx exists'))
+  fails(40, t[40].includes('a sheet named "表一" already exists'), 'X8　xlsx_edit：改名改成和另一张表只差一个控制字符的名字，报错')
+  ok(41, t[41].includes('renamed 二 表 to 三表') && t[41].includes('set 三表!B1'),
+    'X6　xlsx_edit：按带着垂直制表符的旧写法也找得到「二 表」；报出的新旧名字都是文件里的名字')
+  ok(42, t[42].includes('=LEN(B1) → 1') && t[42].includes('=B1="x" → TRUE'), 'X9　office_read（Excel）：公式存下的结果是照清过的文字算的')
+  ok(43, t[43].includes('1 slide(s)'), 'X11　pptx_create：备注里有 CR LF、单个 CR 和 U+2028，不再抛错')
+  ok(44, !t[44].includes('Error'), 'X11　pptx_edit：正文里有 CR LF，不再抛错')
+  ok(45, t[45].includes('notes: 第一行 / 第二行 / 第三行 / 第四行') && /甲\n[^\n]*乙/.test(t[45]), 'X11　office_read（PowerPoint）：四种换行都成了分行')
+
   // ------------------------------------------- readers other than quire
-  const files = ['report.docx', 'budget.xlsx', 'deck.pptx', 'review.docx', 'flow.pptx']
+  const odd = ['odd.docx', 'odd.xlsx', 'odd.pptx']
+  const files = ['report.docx', 'budget.xlsx', 'deck.pptx', 'review.docx', 'flow.pptx', ...odd]
   if (haveTextutil) files.push('legacy.docx')
   const bad = []
   for (const f of files) {
     try { await run({}, ws, 'unzip', ['-tq', f]) } catch (e) { bad.push(f + ': ' + e.message) }
   }
   s.step('unzip -t：所有文件都是完整的 zip', check(!bad.length, goList(bad)), files.join('、'))
+
+  for (const f of odd) {
+    let r = { bad: [], parts: 0, lint: false }
+    err = null
+    try {
+      r = await badXml(path.join(ws, f), work)
+      err = check(!r.bad.length, goList(r.bad))
+    } catch (e) { err = e }
+    s.step(`X5　${f}：每个部件都是合法的 XML`, err, `${r.parts} 个部件` + (r.lint ? '，xmllint（libxml2）逐个读过' : '；本机没有 xmllint，只查了字符'))
+  }
 
   if (haveTextutil) {
     let txt = ''
@@ -345,6 +425,13 @@ async function suite (s, cleanup) {
       err = check(txt.includes('第二段已改好') && txt.includes('条目二') && txt.includes('丁'), `text = ${txt}`)
     } catch (e) { err = e }
     s.step('textutil 读 legacy.docx：改动生效，列表与表格都在', err, clip(fields(txt), 120))
+    txt = ''
+    err = null
+    try {
+      txt = await run({}, ws, 'textutil', ['-convert', 'txt', '-stdout', 'odd.docx'])
+      err = check(txt.includes(`正文：${EVEN}。`) && txt.includes(`追加：${EVEN}。`), `text = ${JSON.stringify(clip(txt, 400))}`)
+    } catch (e) { err = e }
+    s.step('X5　textutil 读 odd.docx：读得开，其余的字都在', err, clip(fields(txt), 160))
   }
 
   const py = which('python3')
@@ -366,29 +453,37 @@ async function suite (s, cleanup) {
   if (process.platform === 'darwin') {
     const ql = path.join(work, 'ql')
     fs.mkdirSync(ql, { recursive: true })
-    const made = []
-    let qerr = null
-    for (const f of ['report.docx', 'budget.xlsx', 'deck.pptx', 'flow.pptx']) {
-      if (!fs.existsSync(path.join(ws, f))) {
-        qerr = new Error(`stat ${f}: no such file or directory`)
-        continue
+    // thumbs asks Quick Look for a thumbnail of each file; the ones to show
+    // in the report are kept beside it.
+    const thumbs = async (list, show) => {
+      const made = []
+      let qerr = null
+      for (const f of list) {
+        if (!fs.existsSync(path.join(ws, f))) {
+          qerr = new Error(`stat ${f}: no such file or directory`)
+          continue
+        }
+        try {
+          await run({}, ws, 'qlmanage', ['-t', '-s', '900', '-o', ql, f])
+        } catch (e) {
+          qerr = e
+          continue
+        }
+        const png = path.join(ql, f + '.png')
+        if (!fs.existsSync(png) || fs.statSync(png).size < 2000) {
+          qerr = new Error(`${f}: no thumbnail`)
+          continue
+        }
+        if (show) keep(png, 'vanilla-ql-' + f + '.png')
+        made.push(show ? 'vanilla-ql-' + f + '.png' : f)
       }
-      try {
-        await run({}, ws, 'qlmanage', ['-t', '-s', '900', '-o', ql, f])
-      } catch (e) {
-        qerr = e
-        continue
-      }
-      const png = path.join(ql, f + '.png')
-      if (!fs.existsSync(png) || fs.statSync(png).size < 2000) {
-        qerr = new Error(`${f}: no thumbnail`)
-        continue
-      }
-      keep(png, 'vanilla-ql-' + f + '.png')
-      made.push('vanilla-ql-' + f + '.png')
+      return { made, qerr }
     }
+    const { made, qerr } = await thumbs(['report.docx', 'budget.xlsx', 'deck.pptx', 'flow.pptx'], true)
     s.step('Quick Look（macOS 的 Office 渲染器）给四个文件各出一张缩略图', qerr, made.join('、'))
     for (const m of made) s.appendix += `\n![${m}](${m})\n`
+    const oddThumbs = await thumbs(odd, false)
+    s.step('X5　Quick Look 给写进过这些字符的三个文件各出一张缩略图', oddThumbs.qerr, oddThumbs.made.join('、'))
   }
 
   let preview = ''

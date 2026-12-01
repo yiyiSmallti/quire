@@ -7,6 +7,10 @@ import { inline } from './md.js'
 import { coreProps, replaceInParts } from './docx.js'
 import { imageInfo } from './image.js'
 
+// linesOf splits text a caller gave into lines, whichever way the lines
+// end: LF, CRLF, a lone CR, or the Unicode line and paragraph separators.
+const linesOf = (s) => String(s).split(/\r\n|[\n\r\u{2028}\u{2029}]/u)
+
 const A = 'http://schemas.openxmlformats.org/drawingml/2006/main'
 const P = 'http://schemas.openxmlformats.org/presentationml/2006/main'
 const NSA = { 'xmlns:a': A, 'xmlns:r': NS.r, 'xmlns:p': P }
@@ -679,8 +683,8 @@ async function buildSlide (deck, spec, io) {
   }
   if (spec.subtitle !== undefined && spec.subtitle !== null) {
     const p = take((x) => x.type === 'subTitle') ?? take((x) => isContent(x.type))
-    if (p) placeSp(p, paragraphs(String(spec.subtitle).split('\n')))
-    else tree.kids.push(textBox(id++, { x: deck.cx * 0.06, y: deck.cy * 0.6, cx: deck.cx * 0.88, cy: deck.cy * 0.2 }, paragraphs(String(spec.subtitle).split('\n'), { sz: '2000' })))
+    if (p) placeSp(p, paragraphs(linesOf(spec.subtitle)))
+    else tree.kids.push(textBox(id++, { x: deck.cx * 0.06, y: deck.cy * 0.6, cx: deck.cx * 0.88, cy: deck.cy * 0.2 }, paragraphs(linesOf(spec.subtitle), { sz: '2000' })))
   }
   const contentArea = (p) => {
     const g = p && geometry(deck, p.sp, layout.part)
@@ -694,7 +698,7 @@ async function buildSlide (deck, spec, io) {
       else tree.kids.push(textBox(id++, contentArea(null), paragraphs(items, { sz: '2000' })))
       return
     }
-    if (typeof items === 'string') return fill(items.split('\n').map((l) => { const m = /^(\s*)[-*•]?\s*(.*)$/.exec(l); return { text: m[2], level: Math.floor(m[1].length / 2) } }), p)
+    if (typeof items === 'string') return fill(linesOf(items).map((l) => { const m = /^(\s*)[-*•]?\s*(.*)$/.exec(l); return { text: m[2], level: Math.floor(m[1].length / 2) } }), p)
     if (items.table) { tree.kids.push(tableFrame(id++, contentArea(p), items.table, accent)); return }
     if (items.image) { tree.kids.push(await pictureShape(deck, part, id++, contentArea(p), items.image.path ?? items.image, io)); return }
     if (items.bullets) return fill(items.bullets, p)
@@ -724,7 +728,7 @@ async function buildSlide (deck, spec, io) {
   return part
 }
 
-const asItems = (x) => Array.isArray(x) ? x : typeof x === 'string' ? x.split('\n') : x?.bullets ?? []
+const asItems = (x) => Array.isArray(x) ? x : typeof x === 'string' ? linesOf(x) : x?.bullets ?? []
 
 function textBox (id, box, paras) {
   return el('p:sp', {}, [
@@ -804,7 +808,7 @@ function setParagraphs (tb, str) {
     if (!proto.has(l)) proto.set(l, { pPr: child(p, 'a:pPr'), rPr: descendants(p, 'a:rPr')[0] ?? child(p, 'a:endParaRPr') })
   }
   const first = proto.get(0) ?? [...proto.values()][0] ?? {}
-  const lines = String(str).split('\n')
+  const lines = linesOf(str)
   const paras = lines.map((line) => {
     const m = /^(\s*)(?:[-•*]\s+)?(.*)$/.exec(line)
     const lv = Math.min(8, Math.floor(m[1].replace(/\t/g, '  ').length / 2))
@@ -1595,7 +1599,7 @@ function writeBody (tb, paras, ownBullets) {
     if (Object.keys(pp.attrs).length || pp.kids.length) kids.push(pp)
     const end = src && child(src, 'a:endParaRPr')
     for (const r of p.runs ?? []) {
-      const parts = String(r.text ?? '').split('\n')
+      const parts = linesOf(r.text ?? '')
       parts.forEach((t, j) => {
         if (j) { kids.push(el('a:br', {}, [end ? Object.assign(clone(end), { name: 'a:rPr' }) : null])); pos++ }
         if (!t) return
@@ -1722,7 +1726,7 @@ function writeCellText (tc, value) {
   const rpr = r0 && child(r0, 'a:rPr')
   const ppr = first && child(first, 'a:pPr')
   const end = first && child(first, 'a:endParaRPr')
-  const paras = value.split('\n').map((line) => el('a:p', {}, [
+  const paras = linesOf(value).map((line) => el('a:p', {}, [
     ppr ? clone(ppr) : null,
     line ? el('a:r', {}, [rpr ? clone(rpr) : end ? Object.assign(clone(end), { name: 'a:rPr' }) : el('a:rPr', { lang: 'zh-CN', altLang: 'en-US' }), el('a:t', {}, [text(line)])]) : null,
     end ? clone(end) : null

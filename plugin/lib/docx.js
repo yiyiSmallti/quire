@@ -2260,10 +2260,18 @@ function writePara (m, W_, p, runs, props, prev, like, opt = {}) {
   const markPr = child(child(like ?? p, 'w:pPr'), 'w:rPr')
   const newText = runs.filter((r) => r.t === 'text').map((r) => r.text).join('')
   const old = map.text
+  // What changed lies between a common start and a common end. A character
+  // beyond the basic plane is two units; neither boundary may fall between
+  // them, or each half is written on its own and the character is lost in
+  // the text that stays, in what a tracked change deletes and in what it
+  // inserts.
+  const unit = (i) => old.charCodeAt(i)
   let pre = 0
   while (pre < old.length && pre < newText.length && old[pre] === newText[pre]) pre++
+  if (pre && unit(pre - 1) >= 0xD800 && unit(pre - 1) <= 0xDBFF) pre--
   let suf = 0
   while (suf < old.length - pre && suf < newText.length - pre && old[old.length - 1 - suf] === newText[newText.length - 1 - suf]) suf++
+  if (suf && unit(old.length - suf) >= 0xDC00 && unit(old.length - suf) <= 0xDFFF) suf--
   const ownerAt = (j) => {
     if (!old.length) return undefined
     if (j < pre) return map.owners[j]
