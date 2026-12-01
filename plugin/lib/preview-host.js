@@ -203,7 +203,14 @@ export async function startPreview ({ root, host, pins, logger }) {
     ? host.onClearPins((ack) => {
         if (Array.isArray(ack?.items) && ack.items.length > 0) {
           pins.consume(WORKSPACE, ack.items)
-          syncedKey = pinSyncKey(pins.snapshot(WORKSPACE))
+          const after = pins.snapshot(WORKSPACE)
+          if (after.items.length === 0) {
+            syncedKey = `${after.rev}:`
+          } else {
+            // Unacknowledged edits or newly added pins remain: do not mark them
+            // synchronized until host.syncPins accepts the updated snapshot.
+            void syncWorkspacePins()
+          }
           return
         }
         const cleared = pins.clear(WORKSPACE)
