@@ -392,7 +392,9 @@ export function apply (ctx) {
 
   // dsh web: the editor in the file preview reads and saves through these
   // routes. Compositions without a browser Connection skip them.
-  // Annotations from the editor ride along with the next typed message.
+  // Annotations from the editor ride along with the next typed message; in
+  // Alcove, when alcoveHost.syncPins is available, preview.shared is omitted
+  // so Alcove delivers workspace pins once across all runtimes.
   const pins = createPinStore()
   ctx.inject(['connection'], (cctx) => registerUiRoutes(cctx, pins))
   ctx.inject(['agents'], (actx) => injectPins(actx, pins, () => preview?.shared))
