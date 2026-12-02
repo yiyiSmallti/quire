@@ -222,8 +222,11 @@ export class ListNumbers {
     if (!c) { c = []; this.counts.set(num.def.id, c) }
     const key = numId + ':' + level
     const startOver = num.over.get(level)?.start
-    if (startOver !== undefined && !this.begun.has(key)) c[level] = startOver
-    else c[level] = c[level] === undefined ? mine.start : c[level] + 1
+    // An overridden start holds each time the level starts again, not only
+    // the first time this list uses it.
+    if (c[level] === undefined) c[level] = startOver ?? mine.start
+    else if (startOver !== undefined && !this.begun.has(key)) c[level] = startOver
+    else c[level] += 1
     this.begun.add(key)
     for (let k = level + 1; k < 9; k++) {
       const after = lv(k)?.restart

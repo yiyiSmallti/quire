@@ -3627,13 +3627,16 @@ function replaceAt (p, start, len, repl, format) {
   if (format) {
     const r = parentOf(p, first)
     let rpr = child(r, 'w:rPr')
-    // A tab or a break after the text, in the same run, keeps the look it had.
-    const rest = r.kids.slice(r.kids.indexOf(first) + 1)
-    if (rest.length && !empty.length) {
-      r.kids = r.kids.slice(0, r.kids.indexOf(first) + 1)
+    // A tab or a break after the text, in the same run, keeps the look it
+    // had. Text elements the match emptied in this run go with the cut.
+    const after = r.kids.slice(r.kids.indexOf(first) + 1)
+    const rest = after.filter((k) => !empty.includes(k))
+    r.kids = r.kids.slice(0, r.kids.indexOf(first) + 1)
+    if (rest.length) {
       const owner = parentOf(p, r)
       owner.kids.splice(owner.kids.indexOf(r) + 1, 0, el('w:r', { ...r.attrs }, [rpr ? clone(rpr) : null, ...rest]))
     }
+    for (const t of after) if (empty.includes(t)) empty.splice(empty.indexOf(t), 1)
     if (!rpr) { rpr = el('w:rPr'); r.kids.unshift(rpr) }
     enforce(rpr, { ...runProps(rpr), ...format })
     if (!rpr.kids.length) remove(r, rpr)
@@ -3746,6 +3749,17 @@ function deleteRange (x, e, where) {
   const dead = new Set(doomed.map((k) => k.node))
   const cut = new Set()
   for (const k of doomed) for (const n of descendants(k.node, isBookmarkMark)) cut.add(n.attrs['w:id'])
+  // A bookmark around a table has its ends beside it (addBookmark): a start
+  // just before a block begins at it and an end just after ends at it
+  // (bookmarksOf), so those go with the block.
+  const beside = []
+  for (const k of doomed) {
+    const sib = k.owner.kids
+    const i = sib.indexOf(k.node)
+    for (let j = i - 1; j >= 0 && isEl(sib[j]) && isBookmarkMark(sib[j]); j--) if (sib[j].name === 'w:bookmarkStart') beside.push(sib[j])
+    for (let j = i + 1; j < sib.length && isEl(sib[j]) && isBookmarkMark(sib[j]); j++) if (sib[j].name === 'w:bookmarkEnd') beside.push(sib[j])
+  }
+  for (const n of beside) cut.add(n.attrs['w:id'])
   const refsOf = (sect) => children(sect).filter((k) => k.name === 'w:headerReference' || k.name === 'w:footerReference')
   const keyOf = (r) => r.name + ' ' + (r.attrs['w:type'] ?? 'default')
   const sections = []
@@ -3782,6 +3796,7 @@ function deleteRange (x, e, where) {
     }
   }
   for (const k of doomed) { remove(k.owner, k.node); gone.add(k.ref) }
+  for (const n of beside) { const owner = parentOf(m.body, n); if (owner) remove(owner, n) }
   if (closing) {
     const ppr = dead.has(closing.holder) ? undefined : child(closing.holder, 'w:pPr')
     if (ppr) { remove(ppr, closing.sect); if (!ppr.kids.length) remove(closing.holder, ppr) }

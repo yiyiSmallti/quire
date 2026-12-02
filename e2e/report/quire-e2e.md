@@ -1,67 +1,67 @@
 # quire 端到端报告
 
-2026-12-01 03:04:52 PST · darwin/arm64
+2026-12-02 03:22:47 PST · darwin/arm64
 
-结果：282 步，失败 0。
+结果：285 步，失败 0。
 
 ## 原版 dsh
 
 | | 步骤 | 详情 |
 | --- | --- | --- |
-| ✅ | 装进真实 dsh：sdk 模板 profile + quire 包，--dump-config 通过 | dsh 0.2.1-rc.5 |
+| ✅ | 装进真实 dsh：sdk 模板 profile + quire 包，--dump-config 通过 | dsh 0.2.2-rc.5 |
 | ✅ | 准备工作区：图表图片、一个文本文件、一份别的程序（textutil）写的 .docx、一份带别人修订的 .docx、一份带 SmartArt 和组合的 .pptx | legacy.docx 3700 字节 |
 | ✅ | 一个回合：假模型依次调用 quire 工具 | 模型收到 46 个工具结果 |
 | ✅ | 模型看到八个 quire 工具，系统提示里有 Office 文件的用法 | docx_create、docx_edit、office_preview、office_read、pptx_create、pptx_edit、xlsx_create、xlsx_edit |
-| ✅ | docx_create：Markdown 新建 Word 文档（标题、粗斜体、表格、嵌套列表、图片、引用） | Created /private/tmp/quire-e2e-1t13Dk/ws/report.docx (9 blocks, 6944 bytes). |
-| ✅ | office_read（Word）：块编号、标题级别、粗体、表格、列表缩进、图片 | /private/tmp/quire-e2e-1t13Dk/ws/report.docx<br>Word document: 8 paragraphs, 1 tables, 1 images.<br>Refs [p…] and [t…] name blocks for docx_edit.<br><br>[p1] # 季度报告（草稿）<br>[p2] 本季度收入 **120 万元**，比上季度增长 *12%*。<br>[p3] ## 分区数据<br>[t1] table 3 rows × 3 columns<br>\| 地区 \| 收入 \| 增长 \|<br>\| --- \| --- \| --- \|<br>\| 华东 \| 120 \| 12% \|<br>\| 华北 \| 9… |
-| ✅ | docx_edit：替换、改单元格、在块后插入、删除块、追加，一次调用 | Edited /private/tmp/quire-e2e-1t13Dk/ws/report.docx: replaced 1×; set t1 row 3 col 2; inserted 1 block(s) after p3; deleted 1 block(s); appended 2 block(s). |
-| ✅ | office_read：编辑都落在对的位置（插入在 p3 之后、表格之前，引用已删） | /private/tmp/quire-e2e-1t13Dk/ws/report.docx<br>Word document: 10 paragraphs, 1 tables, 1 images.<br>Refs [p…] and [t…] name blocks for docx_edit.<br><br>[p1] # 季度报告（终稿）<br>[p2] 本季度收入 **120 万元**，比上季度增长 *12%*。<br>[p3] ## 分区数据<br>[p4] 本节数据来自**财务系统**。<br>[t1] table 3 rows × 3 columns<br>\| 地区 \| 收入 \| 增长 \|<br>\| --- \| --- \| --- \|<br>\| 华东 … |
-| ✅ | docx_create 不覆盖已有文件：报错并提示用 docx_edit 或 overwrite | Error: "/tmp/quire-e2e-1t13Dk/ws/report.docx" already exists; read it with office_read and change it with docx_edit, or pass overwrite: true to replace it |
-| ✅ | xlsx_create：两张工作表、表头、公式、跨表引用 | Created /private/tmp/quire-e2e-1t13Dk/ws/budget.xlsx (2 sheet(s), 4376 bytes). |
-| ✅ | xlsx_edit：改单元格、设数字格式、加工作表、改名 | Edited /private/tmp/quire-e2e-1t13Dk/ws/budget.xlsx: set 预算!C2; styled 预算!B2:D4; added sheet 备注; renamed 预算 to 明细. |
-| ✅ | office_read（Excel）：重算后汇总 = 8000×5 + 1200×12 = 54400，改名后公式跟着改 | /private/tmp/quire-e2e-1t13Dk/ws/budget.xlsx<br>Excel workbook: 3 sheets<br>- 明细: A1:D4 (4 rows × 4 columns), frozen at A2<br>- 汇总: A1:B2 (2 rows × 2 columns)<br>- 备注: A1:A2 (2 rows × 1 columns)<br><br>Sheet "汇总", A1:B2:<br>\| \| A \| B \|<br>\| --- \| --- \| --- \|<br>\| 1 \| 总预算 \| =明细!D4 → 54400 \|<br>\| 2 \| 平均单价 \| =AVERAGE(明细!B2:B3) → 46… |
-| ✅ | pptx_create：标题页、要点页（两级）、表格页、图片页、备注、主题色 | Created /private/tmp/quire-e2e-1t13Dk/ws/deck.pptx (4 slide(s), 19808 bytes). |
-| ✅ | pptx_edit：替换、改形状文字、备注、移页、删页、加页 | Edited /private/tmp/quire-e2e-1t13Dk/ws/deck.pptx: replaced 1×; set text of s2.2; set notes of slide 1; moved slide 4 to 2; deleted slide 3; added a slide. |
-| ✅ | office_read（PowerPoint）：页序、改过的文字、备注都对，删掉的页不在 | /private/tmp/quire-e2e-1t13Dk/ws/deck.pptx<br>PowerPoint presentation: 4 slides, 33.9×19.1 cm. Refs [sN.k] name shapes for pptx_edit set_text.<br>Layouts: Title Slide, Title and Content, Section Header, Two Content, Title Only, Blank<br><br>## Slide 1 · Title Slide<br>[s1.1] ctrTitle: 季度经营回顾<br>[s1.2] subTitle: 战略部<br>n… |
-| ✅ | docx_edit 别的程序写的文档：替换一处文字 | Edited /private/tmp/quire-e2e-1t13Dk/ws/legacy.docx: replaced 1×. |
-| ✅ | office_read 读回：改了的地方变了，其余内容都在 | /private/tmp/quire-e2e-1t13Dk/ws/legacy.docx<br>Word document: 9 paragraphs, 0 tables, 0 images.<br>Refs [p…] and [t…] name blocks for docx_edit.<br><br>[p1] **旧文档**<br>[p2] 第一段，由别的程序写的。<br>[p3] 第二段已改好。<br>[p4] 	•	条目一<br>[p5] 	•	条目二<br>[p6] 甲<br>[p7] 乙<br>[p8] 丙<br>[p9] 丁 |
-| ✅ | office_preview（原版 dsh）：预览写成 HTML 文件 | Wrote the preview of /private/tmp/quire-e2e-1t13Dk/ws/report.docx to /var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/quire/report.docx-55dd7feb95c6.html; open it in a browser. |
-| ✅ | 沙箱 workspace-write：工作区外的路径拒绝写入 | Error: [sandbox: file access denied under workspace-write mode] "/tmp/quire-e2e-1t13Dk/ws/../outside.xlsx" is outside the workspace /tmp/quire-e2e-1t13Dk/ws |
+| ✅ | docx_create：Markdown 新建 Word 文档（标题、粗斜体、表格、嵌套列表、图片、引用） | Created /private/tmp/quire-e2e-DzLhAc/ws/report.docx (9 blocks, 6946 bytes). |
+| ✅ | office_read（Word）：块编号、标题级别、粗体、表格、列表缩进、图片 | /private/tmp/quire-e2e-DzLhAc/ws/report.docx<br>Word document: 8 paragraphs, 1 tables, 1 images.<br>Refs [p…] and [t…] name blocks for docx_edit.<br><br>[p1] # 季度报告（草稿）<br>[p2] 本季度收入 **120 万元**，比上季度增长 *12%*。<br>[p3] ## 分区数据<br>[t1] table 3 rows × 3 columns<br>\| 地区 \| 收入 \| 增长 \|<br>\| --- \| --- \| --- \|<br>\| 华东 \| 120 \| 12% \|<br>\| 华北 \| 9… |
+| ✅ | docx_edit：替换、改单元格、在块后插入、删除块、追加，一次调用 | Edited /private/tmp/quire-e2e-DzLhAc/ws/report.docx: replaced 1×; set t1 row 3 col 2; inserted 1 block(s) after p3; deleted 1 block(s); appended 2 block(s). |
+| ✅ | office_read：编辑都落在对的位置（插入在 p3 之后、表格之前，引用已删） | /private/tmp/quire-e2e-DzLhAc/ws/report.docx<br>Word document: 10 paragraphs, 1 tables, 1 images.<br>Refs [p…] and [t…] name blocks for docx_edit.<br><br>[p1] # 季度报告（终稿）<br>[p2] 本季度收入 **120 万元**，比上季度增长 *12%*。<br>[p3] ## 分区数据<br>[p4] 本节数据来自**财务系统**。<br>[t1] table 3 rows × 3 columns<br>\| 地区 \| 收入 \| 增长 \|<br>\| --- \| --- \| --- \|<br>\| 华东 … |
+| ✅ | docx_create 不覆盖已有文件：报错并提示用 docx_edit 或 overwrite | Error: "/tmp/quire-e2e-DzLhAc/ws/report.docx" already exists; read it with office_read and change it with docx_edit, or pass overwrite: true to replace it |
+| ✅ | xlsx_create：两张工作表、表头、公式、跨表引用 | Created /private/tmp/quire-e2e-DzLhAc/ws/budget.xlsx (2 sheet(s), 4378 bytes). |
+| ✅ | xlsx_edit：改单元格、设数字格式、加工作表、改名 | Edited /private/tmp/quire-e2e-DzLhAc/ws/budget.xlsx: set 预算!C2; styled 预算!B2:D4; added sheet 备注; renamed 预算 to 明细. |
+| ✅ | office_read（Excel）：重算后汇总 = 8000×5 + 1200×12 = 54400，改名后公式跟着改 | /private/tmp/quire-e2e-DzLhAc/ws/budget.xlsx<br>Excel workbook: 3 sheets<br>- 明细: A1:D4 (4 rows × 4 columns), frozen at A2<br>- 汇总: A1:B2 (2 rows × 2 columns)<br>- 备注: A1:A2 (2 rows × 1 columns)<br><br>Sheet "汇总", A1:B2:<br>\| \| A \| B \|<br>\| --- \| --- \| --- \|<br>\| 1 \| 总预算 \| =明细!D4 → 54400 \|<br>\| 2 \| 平均单价 \| =AVERAGE(明细!B2:B3) → 46… |
+| ✅ | pptx_create：标题页、要点页（两级）、表格页、图片页、备注、主题色 | Created /private/tmp/quire-e2e-DzLhAc/ws/deck.pptx (4 slide(s), 19810 bytes). |
+| ✅ | pptx_edit：替换、改形状文字、备注、移页、删页、加页 | Edited /private/tmp/quire-e2e-DzLhAc/ws/deck.pptx: replaced 1×; set text of s2.2; set notes of slide 1; moved slide 4 to 2; deleted slide 3; added a slide. |
+| ✅ | office_read（PowerPoint）：页序、改过的文字、备注都对，删掉的页不在 | /private/tmp/quire-e2e-DzLhAc/ws/deck.pptx<br>PowerPoint presentation: 4 slides, 33.9×19.1 cm. Refs [sN.k] name shapes for pptx_edit set_text.<br>Layouts: Title Slide, Title and Content, Section Header, Two Content, Title Only, Blank<br><br>## Slide 1 · Title Slide<br>[s1.1] ctrTitle: 季度经营回顾<br>[s1.2] subTitle: 战略部<br>n… |
+| ✅ | docx_edit 别的程序写的文档：替换一处文字 | Edited /private/tmp/quire-e2e-DzLhAc/ws/legacy.docx: replaced 1×. |
+| ✅ | office_read 读回：改了的地方变了，其余内容都在 | /private/tmp/quire-e2e-DzLhAc/ws/legacy.docx<br>Word document: 9 paragraphs, 0 tables, 0 images.<br>Refs [p…] and [t…] name blocks for docx_edit.<br><br>[p1] **旧文档**<br>[p2] 第一段，由别的程序写的。<br>[p3] 第二段已改好。<br>[p4] 	•	条目一<br>[p5] 	•	条目二<br>[p6] 甲<br>[p7] 乙<br>[p8] 丙<br>[p9] 丁 |
+| ✅ | office_preview（原版 dsh）：预览写成 HTML 文件 | Wrote the preview of /private/tmp/quire-e2e-DzLhAc/ws/report.docx to /var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/quire/report.docx-80a839ab767b.html; open it in a browser. |
+| ✅ | 沙箱 workspace-write：工作区外的路径拒绝写入 | Error: [sandbox: file access denied under workspace-write mode] "/tmp/quire-e2e-DzLhAc/ws/../outside.xlsx" is outside the workspace /tmp/quire-e2e-DzLhAc/ws |
 | ✅ | 工作区外没有留下文件 |  |
 | ✅ | office_read 非 Office 文件：明确报错 | Error: "notes.txt" is not a Word, Excel or PowerPoint file (.docx, .xlsx or .pptx) |
 | ✅ | docx_edit 编号不存在：报错并提示重新 office_read | Error: edit delete: there is no block p99; call office_read for the current refs |
 | ✅ | 失败的编辑不动文件 |  |
-| ✅ | xlsx_edit：插入一行、写入、按区域加图表（数据标签、图例、轴标题），再改成条形图 | Edited /private/tmp/quire-e2e-1t13Dk/ws/budget.xlsx: inserted 明细 row 3; wrote 1 row(s) at 明细!A3; added chart 1 on 明细 from A1:B4; edited chart 1 on 明细. |
-| ✅ | office_read（Excel）：插入行后下面的公式跟着下移、合计范围扩大；图表和外观设置都列出来 | /private/tmp/quire-e2e-1t13Dk/ws/budget.xlsx<br>Excel workbook: 3 sheets<br>- 明细: A1:D5 (5 rows × 4 columns), frozen at A2<br>  - chart 1: bar "单价对比" at F2:M16; series 单价; labels value, legend none, y_title "元", y_min 0, no gridlines<br>- 汇总: A1:B2 (2 rows × 2 columns)<br>- 备注: A1:A2 (2 rows × 1 columns)<br><br>Sheet "明… |
-| ✅ | office_read：别的表引用插入行下方的单元格，也跟着改 | /private/tmp/quire-e2e-1t13Dk/ws/budget.xlsx<br>Excel workbook: 3 sheets<br>- 明细: A1:D5 (5 rows × 4 columns), frozen at A2<br>  - chart 1: bar "单价对比" at F2:M16; series 单价; labels value, legend none, y_title "元", y_min 0, no gridlines<br>- 汇总: A1:B2 (2 rows × 2 columns)<br>- 备注: A1:A2 (2 rows × 1 columns)<br><br>Sheet "汇… |
-| ✅ | docx_edit：在一段里的「120 万元」上加批注 | Edited /private/tmp/quire-e2e-1t13Dk/ws/report.docx: added comment 0 on p2. |
-| ✅ | docx_edit：回复批注并标为已解决 | Edited /private/tmp/quire-e2e-1t13Dk/ws/report.docx: replied to comment 0; resolved comment 0. |
-| ✅ | office_read（Word）：批注、作者、锚定文字、回复和解决状态都列出来，正文不变 | /private/tmp/quire-e2e-1t13Dk/ws/report.docx<br>Word document: 10 paragraphs, 1 tables, 1 images; 2 comments.<br>Refs [p…] and [t…] name blocks for docx_edit.<br><br>[p1] # 季度报告（终稿）<br>[p2] 本季度收入 **120 万元**，比上季度增长 *12%*。<br>[p3] ## 分区数据<br>[p4] 本节数据来自**财务系统**。<br>[t1] table 3 rows × 3 columns<br>\| 地区 \| 收入 \| 增长 \|<br>\| --- \| --- \|… |
-| ✅ | office_read（Word）：别人的修订按作者、段落、增删列出 | /private/tmp/quire-e2e-1t13Dk/ws/review.docx<br>Word document: 3 paragraphs, 0 tables, 0 images; 4 tracked changes (the text shows them accepted); track changes is on.<br>Refs [p…] and [t…] name blocks for docx_edit.<br><br>[p1] # 合同草稿<br>[p2] 付款期限为六十天。<br>[p3] 违约金按日万分之三计算。<br><br>Tracked changes (docx_edit accept or rejec… |
-| ✅ | docx_edit：接受 p2 的修订，拒绝其余的，关掉修订 | Edited /private/tmp/quire-e2e-1t13Dk/ws/review.docx: accepted the changes in p2; rejected every change; track changes off. |
-| ✅ | office_read 读回：接受的留下、拒绝的复原，文档里不再有修订 | /private/tmp/quire-e2e-1t13Dk/ws/review.docx<br>Word document: 3 paragraphs, 0 tables, 0 images.<br>Refs [p…] and [t…] name blocks for docx_edit.<br><br>[p1] # 合同草稿<br>[p2] 付款期限为六十天。<br>[p3] 违约金按日万分之五计算。 |
-| ✅ | office_read（PowerPoint）：SmartArt 按节点层级列出，组合里的文本框也列出来 | /private/tmp/quire-e2e-1t13Dk/ws/flow.pptx<br>PowerPoint presentation: 3 slides, 33.9×19.1 cm. Refs [sN.k] name shapes for pptx_edit set_text.<br>Layouts: Title Slide, Title and Content, Section Header, Two Content, Title Only, Blank<br><br>## Slide 1 · Title Only<br>[s1.1] title: 项目流程<br>[s1.2] SmartArt "流程图" (set_t… |
-| ✅ | pptx_edit：改 SmartArt 的子节点、顶层节点和组合里的文本框 | Edited /private/tmp/quire-e2e-1t13Dk/ws/flow.pptx: set text of s1.2.4; set text of s1.2.1; set text of s3.3. |
-| ✅ | office_read 读回：SmartArt 节点和组合文字都改了，层级不变 | /private/tmp/quire-e2e-1t13Dk/ws/flow.pptx<br>PowerPoint presentation: 3 slides, 33.9×19.1 cm. Refs [sN.k] name shapes for pptx_edit set_text.<br>Layouts: Title Slide, Title and Content, Section Header, Two Content, Title Only, Blank<br><br>## Slide 1 · Title Only<br>[s1.1] title: 项目流程<br>[s1.2] SmartArt "流程图" (set_t… |
+| ✅ | xlsx_edit：插入一行、写入、按区域加图表（数据标签、图例、轴标题），再改成条形图 | Edited /private/tmp/quire-e2e-DzLhAc/ws/budget.xlsx: inserted 明细 row 3; wrote 1 row(s) at 明细!A3; added chart 1 on 明细 from A1:B4; edited chart 1 on 明细. |
+| ✅ | office_read（Excel）：插入行后下面的公式跟着下移、合计范围扩大；图表和外观设置都列出来 | /private/tmp/quire-e2e-DzLhAc/ws/budget.xlsx<br>Excel workbook: 3 sheets<br>- 明细: A1:D5 (5 rows × 4 columns), frozen at A2<br>  - chart 1: bar "单价对比" at F2:M16; series 单价; labels value, legend none, y_title "元", y_min 0, no gridlines<br>- 汇总: A1:B2 (2 rows × 2 columns)<br>- 备注: A1:A2 (2 rows × 1 columns)<br><br>Sheet "明… |
+| ✅ | office_read：别的表引用插入行下方的单元格，也跟着改 | /private/tmp/quire-e2e-DzLhAc/ws/budget.xlsx<br>Excel workbook: 3 sheets<br>- 明细: A1:D5 (5 rows × 4 columns), frozen at A2<br>  - chart 1: bar "单价对比" at F2:M16; series 单价; labels value, legend none, y_title "元", y_min 0, no gridlines<br>- 汇总: A1:B2 (2 rows × 2 columns)<br>- 备注: A1:A2 (2 rows × 1 columns)<br><br>Sheet "汇… |
+| ✅ | docx_edit：在一段里的「120 万元」上加批注 | Edited /private/tmp/quire-e2e-DzLhAc/ws/report.docx: added comment 0 on p2. |
+| ✅ | docx_edit：回复批注并标为已解决 | Edited /private/tmp/quire-e2e-DzLhAc/ws/report.docx: replied to comment 0; resolved comment 0. |
+| ✅ | office_read（Word）：批注、作者、锚定文字、回复和解决状态都列出来，正文不变 | /private/tmp/quire-e2e-DzLhAc/ws/report.docx<br>Word document: 10 paragraphs, 1 tables, 1 images; 2 comments.<br>Refs [p…] and [t…] name blocks for docx_edit.<br><br>[p1] # 季度报告（终稿）<br>[p2] 本季度收入 **120 万元**，比上季度增长 *12%*。<br>[p3] ## 分区数据<br>[p4] 本节数据来自**财务系统**。<br>[t1] table 3 rows × 3 columns<br>\| 地区 \| 收入 \| 增长 \|<br>\| --- \| --- \|… |
+| ✅ | office_read（Word）：别人的修订按作者、段落、增删列出 | /private/tmp/quire-e2e-DzLhAc/ws/review.docx<br>Word document: 3 paragraphs, 0 tables, 0 images; 4 tracked changes (the text shows them accepted); track changes is on.<br>Refs [p…] and [t…] name blocks for docx_edit.<br><br>[p1] # 合同草稿<br>[p2] 付款期限为六十天。<br>[p3] 违约金按日万分之三计算。<br><br>Tracked changes (docx_edit accept or rejec… |
+| ✅ | docx_edit：接受 p2 的修订，拒绝其余的，关掉修订 | Edited /private/tmp/quire-e2e-DzLhAc/ws/review.docx: accepted the changes in p2; rejected every change; track changes off. |
+| ✅ | office_read 读回：接受的留下、拒绝的复原，文档里不再有修订 | /private/tmp/quire-e2e-DzLhAc/ws/review.docx<br>Word document: 3 paragraphs, 0 tables, 0 images.<br>Refs [p…] and [t…] name blocks for docx_edit.<br><br>[p1] # 合同草稿<br>[p2] 付款期限为六十天。<br>[p3] 违约金按日万分之五计算。 |
+| ✅ | office_read（PowerPoint）：SmartArt 按节点层级列出，组合里的文本框也列出来 | /private/tmp/quire-e2e-DzLhAc/ws/flow.pptx<br>PowerPoint presentation: 3 slides, 33.9×19.1 cm. Refs [sN.k] name shapes for pptx_edit set_text.<br>Layouts: Title Slide, Title and Content, Section Header, Two Content, Title Only, Blank<br><br>## Slide 1 · Title Only<br>[s1.1] title: 项目流程<br>[s1.2] SmartArt "流程图" (set_t… |
+| ✅ | pptx_edit：改 SmartArt 的子节点、顶层节点和组合里的文本框 | Edited /private/tmp/quire-e2e-DzLhAc/ws/flow.pptx: set text of s1.2.4; set text of s1.2.1; set text of s3.3. |
+| ✅ | office_read 读回：SmartArt 节点和组合文字都改了，层级不变 | /private/tmp/quire-e2e-DzLhAc/ws/flow.pptx<br>PowerPoint presentation: 3 slides, 33.9×19.1 cm. Refs [sN.k] name shapes for pptx_edit set_text.<br>Layouts: Title Slide, Title and Content, Section Header, Two Content, Title Only, Blank<br><br>## Slide 1 · Title Only<br>[s1.1] title: 项目流程<br>[s1.2] SmartArt "流程图" (set_t… |
 | ✅ | SmartArt 的数据模型和 PowerPoint 存下的绘图都改了，子节点仍是缩进一级的段落 | data1.xml 与 drawing1.xml 都已更新 |
-| ✅ | X5　docx_create：正文、表格的格子和图的替代文字里带着 XML 放不进去的字符 | Created /private/tmp/quire-e2e-1t13Dk/ws/odd.docx (4 blocks, 6145 bytes). |
-| ✅ | X5　docx_edit：追加的文字、批注和批注的作者里带着同样的字符 | Edited /private/tmp/quire-e2e-1t13Dk/ws/odd.docx: appended 1 block(s); added comment 0 on p2. |
-| ✅ | X5　office_read（Word）：放不进去的字符没了，垂直制表符和换页符各成一个空格，私用区的字、表情和 U+FFFD 都在 | /private/tmp/quire-e2e-1t13Dk/ws/odd.docx<br>Word document: 4 paragraphs, 1 tables, 1 images; 1 comments.<br>Refs [p…] and [t…] name blocks for docx_edit.<br><br>[p1] # 怪字符<br>[p2] 正文：甲乙丙 丁 戊己庚辛�壬😀�癸。<br>[t1] table 2 rows × 2 columns<br>\| 列 \| 值 \|<br>\| --- \| --- \|<br>\| 格子 \| 甲乙丙 丁 戊己庚辛�壬😀�癸 \|<br>[p3] [image: 图甲乙丙 丁 戊己庚辛�壬😀�癸 8.… |
-| ✅ | X5　xlsx_create：工作表名和格子里带着同样的字符 | Created /private/tmp/quire-e2e-1t13Dk/ws/odd.xlsx (1 sheet(s), 3479 bytes). |
-| ✅ | X5 X6　xlsx_edit：按清过的名字找到了带着这种字符建的表；报出的新表名就是文件里的名字 | Edited /private/tmp/quire-e2e-1t13Dk/ws/odd.xlsx: set 表一!A3; added sheet 二 表. |
-| ✅ | X5 X6　office_read（Excel）：工作表名和格子里的字同样处理，列出的名字和工具报的相同 | /private/tmp/quire-e2e-1t13Dk/ws/odd.xlsx<br>Excel workbook: 2 sheets<br>- 表一: A1:B3 (3 rows × 2 columns)<br>- 二 表: A1:A1 (1 rows × 1 columns)<br><br>Sheet "表一", A1:B3:<br>\| \| A \| B \|<br>\| --- \| --- \| --- \|<br>\| 1 \| 名称 \| 值 \|<br>\| 2 \| 格甲乙丙 丁 戊己庚辛�壬😀�癸 \| 1 \|<br>\| 3 \| 改甲乙丙 丁 戊己庚辛�壬😀�癸 \|  \| |
-| ✅ | X5　pptx_create：标题、要点和备注里带着同样的字符 | Created /private/tmp/quire-e2e-1t13Dk/ws/odd.pptx (1 slide(s), 14912 bytes). |
-| ✅ | X5　pptx_edit：改的文字和新加的一页里带着同样的字符 | Edited /private/tmp/quire-e2e-1t13Dk/ws/odd.pptx: set text of s1.2; added a slide. |
-| ✅ | X5　office_read（PowerPoint）：标题、正文、备注和新的一页同样处理 | /private/tmp/quire-e2e-1t13Dk/ws/odd.pptx<br>PowerPoint presentation: 2 slides, 33.9×19.1 cm. Refs [sN.k] name shapes for pptx_edit set_text.<br>Layouts: Title Slide, Title and Content, Section Header, Two Content, Title Only, Blank<br><br>## Slide 1 · Title and Content<br>[s1.1] title: 题甲乙丙 丁 戊己庚辛�壬😀�癸<br>[s1.2] co… |
+| ✅ | X5　docx_create：正文、表格的格子和图的替代文字里带着 XML 放不进去的字符 | Created /private/tmp/quire-e2e-DzLhAc/ws/odd.docx (4 blocks, 6146 bytes). |
+| ✅ | X5　docx_edit：追加的文字、批注和批注的作者里带着同样的字符 | Edited /private/tmp/quire-e2e-DzLhAc/ws/odd.docx: appended 1 block(s); added comment 0 on p2. |
+| ✅ | X5　office_read（Word）：放不进去的字符没了，垂直制表符和换页符各成一个空格，私用区的字、表情和 U+FFFD 都在 | /private/tmp/quire-e2e-DzLhAc/ws/odd.docx<br>Word document: 4 paragraphs, 1 tables, 1 images; 1 comments.<br>Refs [p…] and [t…] name blocks for docx_edit.<br><br>[p1] # 怪字符<br>[p2] 正文：甲乙丙 丁 戊己庚辛�壬😀�癸。<br>[t1] table 2 rows × 2 columns<br>\| 列 \| 值 \|<br>\| --- \| --- \|<br>\| 格子 \| 甲乙丙 丁 戊己庚辛�壬😀�癸 \|<br>[p3] [image: 图甲乙丙 丁 戊己庚辛�壬😀�癸 8.… |
+| ✅ | X5　xlsx_create：工作表名和格子里带着同样的字符 | Created /private/tmp/quire-e2e-DzLhAc/ws/odd.xlsx (1 sheet(s), 3480 bytes). |
+| ✅ | X5 X6　xlsx_edit：按清过的名字找到了带着这种字符建的表；报出的新表名就是文件里的名字 | Edited /private/tmp/quire-e2e-DzLhAc/ws/odd.xlsx: set 表一!A3; added sheet 二 表. |
+| ✅ | X5 X6　office_read（Excel）：工作表名和格子里的字同样处理，列出的名字和工具报的相同 | /private/tmp/quire-e2e-DzLhAc/ws/odd.xlsx<br>Excel workbook: 2 sheets<br>- 表一: A1:B3 (3 rows × 2 columns)<br>- 二 表: A1:A1 (1 rows × 1 columns)<br><br>Sheet "表一", A1:B3:<br>\| \| A \| B \|<br>\| --- \| --- \| --- \|<br>\| 1 \| 名称 \| 值 \|<br>\| 2 \| 格甲乙丙 丁 戊己庚辛�壬😀�癸 \| 1 \|<br>\| 3 \| 改甲乙丙 丁 戊己庚辛�壬😀�癸 \|  \| |
+| ✅ | X5　pptx_create：标题、要点和备注里带着同样的字符 | Created /private/tmp/quire-e2e-DzLhAc/ws/odd.pptx (1 slide(s), 14913 bytes). |
+| ✅ | X5　pptx_edit：改的文字和新加的一页里带着同样的字符 | Edited /private/tmp/quire-e2e-DzLhAc/ws/odd.pptx: set text of s1.2; added a slide. |
+| ✅ | X5　office_read（PowerPoint）：标题、正文、备注和新的一页同样处理 | /private/tmp/quire-e2e-DzLhAc/ws/odd.pptx<br>PowerPoint presentation: 2 slides, 33.9×19.1 cm. Refs [sN.k] name shapes for pptx_edit set_text.<br>Layouts: Title Slide, Title and Content, Section Header, Two Content, Title Only, Blank<br><br>## Slide 1 · Title and Content<br>[s1.1] title: 题甲乙丙 丁 戊己庚辛�壬😀�癸<br>[s1.2] co… |
 | ✅ | X8　xlsx_create：两张表的名字只差一个控制字符，清过之后重名，报错 | Error: a sheet named "A" already exists |
 | ✅ | X8　xlsx_create：名字里全是控制字符，清过之后是空的，报错 | Error: "" is not a valid sheet name (1–31 characters, none of \ / ? * [ ] :) |
 | ✅ | X8　这两次都没有写出文件 |  |
 | ✅ | X8　xlsx_edit：改名改成和另一张表只差一个控制字符的名字，报错 | Error: a sheet named "表一" already exists |
-| ✅ | X6　xlsx_edit：按带着垂直制表符的旧写法也找得到「二 表」；报出的新旧名字都是文件里的名字 | Edited /private/tmp/quire-e2e-1t13Dk/ws/odd.xlsx: renamed 二 表 to 三表; set 三表!B1; set 三表!C1; set 三表!D1. |
-| ✅ | X9　office_read（Excel）：公式存下的结果是照清过的文字算的 | /private/tmp/quire-e2e-1t13Dk/ws/odd.xlsx<br>Excel workbook: 2 sheets<br>- 表一: A1:B3 (3 rows × 2 columns)<br>- 三表: A1:D1 (1 rows × 4 columns)<br><br>Sheet "三表", A1:D1:<br>\| \| A \| B \| C \| D \|<br>\| --- \| --- \| --- \| --- \| --- \|<br>\| 1 \| 新甲乙丙 丁 戊己庚辛�壬😀�癸 \| x \| =LEN(B1) → 1 \| =B1="x" → TRUE \| |
-| ✅ | X11　pptx_create：备注里有 CR LF、单个 CR 和 U+2028，不再抛错 | Created /private/tmp/quire-e2e-1t13Dk/ws/lines.pptx (1 slide(s), 14818 bytes). |
-| ✅ | X11　pptx_edit：正文里有 CR LF，不再抛错 | Edited /private/tmp/quire-e2e-1t13Dk/ws/lines.pptx: set text of s1.2. |
-| ✅ | X11　office_read（PowerPoint）：四种换行都成了分行 | /private/tmp/quire-e2e-1t13Dk/ws/lines.pptx<br>PowerPoint presentation: 1 slides, 33.9×19.1 cm. Refs [sN.k] name shapes for pptx_edit set_text.<br>Layouts: Title Slide, Title and Content, Section Header, Two Content, Title Only, Blank<br><br>## Slide 1 · Title and Content<br>[s1.1] title: 换行<br>[s1.2] content:<br>  - 甲<br>… |
+| ✅ | X6　xlsx_edit：按带着垂直制表符的旧写法也找得到「二 表」；报出的新旧名字都是文件里的名字 | Edited /private/tmp/quire-e2e-DzLhAc/ws/odd.xlsx: renamed 二 表 to 三表; set 三表!B1; set 三表!C1; set 三表!D1. |
+| ✅ | X9　office_read（Excel）：公式存下的结果是照清过的文字算的 | /private/tmp/quire-e2e-DzLhAc/ws/odd.xlsx<br>Excel workbook: 2 sheets<br>- 表一: A1:B3 (3 rows × 2 columns)<br>- 三表: A1:D1 (1 rows × 4 columns)<br><br>Sheet "三表", A1:D1:<br>\| \| A \| B \| C \| D \|<br>\| --- \| --- \| --- \| --- \| --- \|<br>\| 1 \| 新甲乙丙 丁 戊己庚辛�壬😀�癸 \| x \| =LEN(B1) → 1 \| =B1="x" → TRUE \| |
+| ✅ | X11　pptx_create：备注里有 CR LF、单个 CR 和 U+2028，不再抛错 | Created /private/tmp/quire-e2e-DzLhAc/ws/lines.pptx (1 slide(s), 14820 bytes). |
+| ✅ | X11　pptx_edit：正文里有 CR LF，不再抛错 | Edited /private/tmp/quire-e2e-DzLhAc/ws/lines.pptx: set text of s1.2. |
+| ✅ | X11　office_read（PowerPoint）：四种换行都成了分行 | /private/tmp/quire-e2e-DzLhAc/ws/lines.pptx<br>PowerPoint presentation: 1 slides, 33.9×19.1 cm. Refs [sN.k] name shapes for pptx_edit set_text.<br>Layouts: Title Slide, Title and Content, Section Header, Two Content, Title Only, Blank<br><br>## Slide 1 · Title and Content<br>[s1.1] title: 换行<br>[s1.2] content:<br>  - 甲<br>… |
 | ✅ | unzip -t：所有文件都是完整的 zip | report.docx、budget.xlsx、deck.pptx、review.docx、flow.pptx、odd.docx、odd.xlsx、odd.pptx、legacy.docx |
 | ✅ | X5　odd.docx：每个部件都是合法的 XML | 9 个部件，xmllint（libxml2）逐个读过 |
 | ✅ | X5　odd.xlsx：每个部件都是合法的 XML | 10 个部件，xmllint（libxml2）逐个读过 |
@@ -72,7 +72,7 @@
 | ✅ | X5　textutil 读 odd.docx：读得开，其余的字都在 | 怪字符 正文：甲乙丙 丁 戊己庚辛�壬😀�癸。 列 值 格子 甲乙丙 丁 戊己庚辛�壬😀�癸 追加：甲乙丙 丁 戊己庚辛�壬😀�癸。 |
 | ✅ | Quick Look（macOS 的 Office 渲染器）给四个文件各出一张缩略图 | vanilla-ql-report.docx.png、vanilla-ql-budget.xlsx.png、vanilla-ql-deck.pptx.png、vanilla-ql-flow.pptx.png |
 | ✅ | X5　Quick Look 给写进过这些字符的三个文件各出一张缩略图 | odd.docx、odd.xlsx、odd.pptx |
-| ✅ | 预览 HTML：内容是改后的文档，图片内联，没有脚本，带 CSP | report.docx-55dd7feb95c6.html |
+| ✅ | 预览 HTML：内容是改后的文档，图片内联，没有脚本，带 CSP | report.docx-80a839ab767b.html |
 | ✅ | Chrome 打开预览页截图 | vanilla-preview-report.png |
 
 本机 python3 没有 python-docx/openpyxl，跳过这一项核对。
@@ -94,13 +94,13 @@
 1. `docx_create`（is_error=false）
 
 ```
-Created /private/tmp/quire-e2e-1t13Dk/ws/report.docx (9 blocks, 6944 bytes).
+Created /private/tmp/quire-e2e-DzLhAc/ws/report.docx (9 blocks, 6946 bytes).
 ```
 
 2. `office_read`（is_error=false）
 
 ```
-/private/tmp/quire-e2e-1t13Dk/ws/report.docx
+/private/tmp/quire-e2e-DzLhAc/ws/report.docx
 Word document: 8 paragraphs, 1 tables, 1 images.
 Refs [p…] and [t…] name blocks for docx_edit.
 
@@ -122,13 +122,13 @@ Refs [p…] and [t…] name blocks for docx_edit.
 3. `docx_edit`（is_error=false）
 
 ```
-Edited /private/tmp/quire-e2e-1t13Dk/ws/report.docx: replaced 1×; set t1 row 3 col 2; inserted 1 block(s) after p3; deleted 1 block(s); appended 2 block(s).
+Edited /private/tmp/quire-e2e-DzLhAc/ws/report.docx: replaced 1×; set t1 row 3 col 2; inserted 1 block(s) after p3; deleted 1 block(s); appended 2 block(s).
 ```
 
 4. `office_read`（is_error=false）
 
 ```
-/private/tmp/quire-e2e-1t13Dk/ws/report.docx
+/private/tmp/quire-e2e-DzLhAc/ws/report.docx
 Word document: 10 paragraphs, 1 tables, 1 images.
 Refs [p…] and [t…] name blocks for docx_edit.
 
@@ -152,25 +152,25 @@ Refs [p…] and [t…] name blocks for docx_edit.
 5. `docx_create`（is_error=true）
 
 ```
-Error: "/tmp/quire-e2e-1t13Dk/ws/report.docx" already exists; read it with office_read and change it with docx_edit, or pass overwrite: true to replace it
+Error: "/tmp/quire-e2e-DzLhAc/ws/report.docx" already exists; read it with office_read and change it with docx_edit, or pass overwrite: true to replace it
 ```
 
 6. `xlsx_create`（is_error=false）
 
 ```
-Created /private/tmp/quire-e2e-1t13Dk/ws/budget.xlsx (2 sheet(s), 4376 bytes).
+Created /private/tmp/quire-e2e-DzLhAc/ws/budget.xlsx (2 sheet(s), 4378 bytes).
 ```
 
 7. `xlsx_edit`（is_error=false）
 
 ```
-Edited /private/tmp/quire-e2e-1t13Dk/ws/budget.xlsx: set 预算!C2; styled 预算!B2:D4; added sheet 备注; renamed 预算 to 明细.
+Edited /private/tmp/quire-e2e-DzLhAc/ws/budget.xlsx: set 预算!C2; styled 预算!B2:D4; added sheet 备注; renamed 预算 to 明细.
 ```
 
 8. `office_read`（is_error=false）
 
 ```
-/private/tmp/quire-e2e-1t13Dk/ws/budget.xlsx
+/private/tmp/quire-e2e-DzLhAc/ws/budget.xlsx
 Excel workbook: 3 sheets
 - 明细: A1:D4 (4 rows × 4 columns), frozen at A2
 - 汇总: A1:B2 (2 rows × 2 columns)
@@ -186,19 +186,19 @@ Sheet "汇总", A1:B2:
 9. `pptx_create`（is_error=false）
 
 ```
-Created /private/tmp/quire-e2e-1t13Dk/ws/deck.pptx (4 slide(s), 19808 bytes).
+Created /private/tmp/quire-e2e-DzLhAc/ws/deck.pptx (4 slide(s), 19810 bytes).
 ```
 
 10. `pptx_edit`（is_error=false）
 
 ```
-Edited /private/tmp/quire-e2e-1t13Dk/ws/deck.pptx: replaced 1×; set text of s2.2; set notes of slide 1; moved slide 4 to 2; deleted slide 3; added a slide.
+Edited /private/tmp/quire-e2e-DzLhAc/ws/deck.pptx: replaced 1×; set text of s2.2; set notes of slide 1; moved slide 4 to 2; deleted slide 3; added a slide.
 ```
 
 11. `office_read`（is_error=false）
 
 ```
-/private/tmp/quire-e2e-1t13Dk/ws/deck.pptx
+/private/tmp/quire-e2e-DzLhAc/ws/deck.pptx
 PowerPoint presentation: 4 slides, 33.9×19.1 cm. Refs [sN.k] name shapes for pptx_edit set_text.
 Layouts: Title Slide, Title and Content, Section Header, Two Content, Title Only, Blank
 
@@ -227,13 +227,13 @@ notes: 强调华东
 12. `docx_edit`（is_error=false）
 
 ```
-Edited /private/tmp/quire-e2e-1t13Dk/ws/legacy.docx: replaced 1×.
+Edited /private/tmp/quire-e2e-DzLhAc/ws/legacy.docx: replaced 1×.
 ```
 
 13. `office_read`（is_error=false）
 
 ```
-/private/tmp/quire-e2e-1t13Dk/ws/legacy.docx
+/private/tmp/quire-e2e-DzLhAc/ws/legacy.docx
 Word document: 9 paragraphs, 0 tables, 0 images.
 Refs [p…] and [t…] name blocks for docx_edit.
 
@@ -251,13 +251,13 @@ Refs [p…] and [t…] name blocks for docx_edit.
 14. `office_preview`（is_error=false）
 
 ```
-Wrote the preview of /private/tmp/quire-e2e-1t13Dk/ws/report.docx to /var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/quire/report.docx-55dd7feb95c6.html; open it in a browser.
+Wrote the preview of /private/tmp/quire-e2e-DzLhAc/ws/report.docx to /var/folders/gn/wvr5dzpd4hs7hl3v5gh9mcj00000gn/T/quire/report.docx-80a839ab767b.html; open it in a browser.
 ```
 
 15. `xlsx_create`（is_error=true）
 
 ```
-Error: [sandbox: file access denied under workspace-write mode] "/tmp/quire-e2e-1t13Dk/ws/../outside.xlsx" is outside the workspace /tmp/quire-e2e-1t13Dk/ws
+Error: [sandbox: file access denied under workspace-write mode] "/tmp/quire-e2e-DzLhAc/ws/../outside.xlsx" is outside the workspace /tmp/quire-e2e-DzLhAc/ws
 ```
 
 16. `office_read`（is_error=true）
@@ -275,13 +275,13 @@ Error: edit delete: there is no block p99; call office_read for the current refs
 18. `xlsx_edit`（is_error=false）
 
 ```
-Edited /private/tmp/quire-e2e-1t13Dk/ws/budget.xlsx: inserted 明细 row 3; wrote 1 row(s) at 明细!A3; added chart 1 on 明细 from A1:B4; edited chart 1 on 明细.
+Edited /private/tmp/quire-e2e-DzLhAc/ws/budget.xlsx: inserted 明细 row 3; wrote 1 row(s) at 明细!A3; added chart 1 on 明细 from A1:B4; edited chart 1 on 明细.
 ```
 
 19. `office_read`（is_error=false）
 
 ```
-/private/tmp/quire-e2e-1t13Dk/ws/budget.xlsx
+/private/tmp/quire-e2e-DzLhAc/ws/budget.xlsx
 Excel workbook: 3 sheets
 - 明细: A1:D5 (5 rows × 4 columns), frozen at A2
   - chart 1: bar "单价对比" at F2:M16; series 单价; labels value, legend none, y_title "元", y_min 0, no gridlines
@@ -301,7 +301,7 @@ Sheet "明细", A1:D5:
 20. `office_read`（is_error=false）
 
 ```
-/private/tmp/quire-e2e-1t13Dk/ws/budget.xlsx
+/private/tmp/quire-e2e-DzLhAc/ws/budget.xlsx
 Excel workbook: 3 sheets
 - 明细: A1:D5 (5 rows × 4 columns), frozen at A2
   - chart 1: bar "单价对比" at F2:M16; series 单价; labels value, legend none, y_title "元", y_min 0, no gridlines
@@ -318,19 +318,19 @@ Sheet "汇总", A1:B2:
 21. `docx_edit`（is_error=false）
 
 ```
-Edited /private/tmp/quire-e2e-1t13Dk/ws/report.docx: added comment 0 on p2.
+Edited /private/tmp/quire-e2e-DzLhAc/ws/report.docx: added comment 0 on p2.
 ```
 
 22. `docx_edit`（is_error=false）
 
 ```
-Edited /private/tmp/quire-e2e-1t13Dk/ws/report.docx: replied to comment 0; resolved comment 0.
+Edited /private/tmp/quire-e2e-DzLhAc/ws/report.docx: replied to comment 0; resolved comment 0.
 ```
 
 23. `office_read`（is_error=false）
 
 ```
-/private/tmp/quire-e2e-1t13Dk/ws/report.docx
+/private/tmp/quire-e2e-DzLhAc/ws/report.docx
 Word document: 10 paragraphs, 1 tables, 1 images; 2 comments.
 Refs [p…] and [t…] name blocks for docx_edit.
 
@@ -358,7 +358,7 @@ Comments (docx_edit reply, resolve or delete_comment take the number):
 24. `office_read`（is_error=false）
 
 ```
-/private/tmp/quire-e2e-1t13Dk/ws/review.docx
+/private/tmp/quire-e2e-DzLhAc/ws/review.docx
 Word document: 3 paragraphs, 0 tables, 0 images; 4 tracked changes (the text shows them accepted); track changes is on.
 Refs [p…] and [t…] name blocks for docx_edit.
 
@@ -376,13 +376,13 @@ Tracked changes (docx_edit accept or reject take the number, or a block, or neit
 25. `docx_edit`（is_error=false）
 
 ```
-Edited /private/tmp/quire-e2e-1t13Dk/ws/review.docx: accepted the changes in p2; rejected every change; track changes off.
+Edited /private/tmp/quire-e2e-DzLhAc/ws/review.docx: accepted the changes in p2; rejected every change; track changes off.
 ```
 
 26. `office_read`（is_error=false）
 
 ```
-/private/tmp/quire-e2e-1t13Dk/ws/review.docx
+/private/tmp/quire-e2e-DzLhAc/ws/review.docx
 Word document: 3 paragraphs, 0 tables, 0 images.
 Refs [p…] and [t…] name blocks for docx_edit.
 
@@ -394,7 +394,7 @@ Refs [p…] and [t…] name blocks for docx_edit.
 27. `office_read`（is_error=false）
 
 ```
-/private/tmp/quire-e2e-1t13Dk/ws/flow.pptx
+/private/tmp/quire-e2e-DzLhAc/ws/flow.pptx
 PowerPoint presentation: 3 slides, 33.9×19.1 cm. Refs [sN.k] name shapes for pptx_edit set_text.
 Layouts: Title Slide, Title and Content, Section Header, Two Content, Title Only, Blank
 
@@ -423,13 +423,13 @@ Layouts: Title Slide, Title and Content, Section Header, Two Content, Title Only
 28. `pptx_edit`（is_error=false）
 
 ```
-Edited /private/tmp/quire-e2e-1t13Dk/ws/flow.pptx: set text of s1.2.4; set text of s1.2.1; set text of s3.3.
+Edited /private/tmp/quire-e2e-DzLhAc/ws/flow.pptx: set text of s1.2.4; set text of s1.2.1; set text of s3.3.
 ```
 
 29. `office_read`（is_error=false）
 
 ```
-/private/tmp/quire-e2e-1t13Dk/ws/flow.pptx
+/private/tmp/quire-e2e-DzLhAc/ws/flow.pptx
 PowerPoint presentation: 3 slides, 33.9×19.1 cm. Refs [sN.k] name shapes for pptx_edit set_text.
 Layouts: Title Slide, Title and Content, Section Header, Two Content, Title Only, Blank
 
@@ -458,19 +458,19 @@ Layouts: Title Slide, Title and Content, Section Header, Two Content, Title Only
 30. `docx_create`（is_error=false）
 
 ```
-Created /private/tmp/quire-e2e-1t13Dk/ws/odd.docx (4 blocks, 6145 bytes).
+Created /private/tmp/quire-e2e-DzLhAc/ws/odd.docx (4 blocks, 6146 bytes).
 ```
 
 31. `docx_edit`（is_error=false）
 
 ```
-Edited /private/tmp/quire-e2e-1t13Dk/ws/odd.docx: appended 1 block(s); added comment 0 on p2.
+Edited /private/tmp/quire-e2e-DzLhAc/ws/odd.docx: appended 1 block(s); added comment 0 on p2.
 ```
 
 32. `office_read`（is_error=false）
 
 ```
-/private/tmp/quire-e2e-1t13Dk/ws/odd.docx
+/private/tmp/quire-e2e-DzLhAc/ws/odd.docx
 Word document: 4 paragraphs, 1 tables, 1 images; 1 comments.
 Refs [p…] and [t…] name blocks for docx_edit.
 
@@ -490,19 +490,19 @@ Comments (docx_edit reply, resolve or delete_comment take the number):
 33. `xlsx_create`（is_error=false）
 
 ```
-Created /private/tmp/quire-e2e-1t13Dk/ws/odd.xlsx (1 sheet(s), 3479 bytes).
+Created /private/tmp/quire-e2e-DzLhAc/ws/odd.xlsx (1 sheet(s), 3480 bytes).
 ```
 
 34. `xlsx_edit`（is_error=false）
 
 ```
-Edited /private/tmp/quire-e2e-1t13Dk/ws/odd.xlsx: set 表一!A3; added sheet 二 表.
+Edited /private/tmp/quire-e2e-DzLhAc/ws/odd.xlsx: set 表一!A3; added sheet 二 表.
 ```
 
 35. `office_read`（is_error=false）
 
 ```
-/private/tmp/quire-e2e-1t13Dk/ws/odd.xlsx
+/private/tmp/quire-e2e-DzLhAc/ws/odd.xlsx
 Excel workbook: 2 sheets
 - 表一: A1:B3 (3 rows × 2 columns)
 - 二 表: A1:A1 (1 rows × 1 columns)
@@ -518,19 +518,19 @@ Sheet "表一", A1:B3:
 36. `pptx_create`（is_error=false）
 
 ```
-Created /private/tmp/quire-e2e-1t13Dk/ws/odd.pptx (1 slide(s), 14912 bytes).
+Created /private/tmp/quire-e2e-DzLhAc/ws/odd.pptx (1 slide(s), 14913 bytes).
 ```
 
 37. `pptx_edit`（is_error=false）
 
 ```
-Edited /private/tmp/quire-e2e-1t13Dk/ws/odd.pptx: set text of s1.2; added a slide.
+Edited /private/tmp/quire-e2e-DzLhAc/ws/odd.pptx: set text of s1.2; added a slide.
 ```
 
 38. `office_read`（is_error=false）
 
 ```
-/private/tmp/quire-e2e-1t13Dk/ws/odd.pptx
+/private/tmp/quire-e2e-DzLhAc/ws/odd.pptx
 PowerPoint presentation: 2 slides, 33.9×19.1 cm. Refs [sN.k] name shapes for pptx_edit set_text.
 Layouts: Title Slide, Title and Content, Section Header, Two Content, Title Only, Blank
 
@@ -564,13 +564,13 @@ Error: a sheet named "表一" already exists
 42. `xlsx_edit`（is_error=false）
 
 ```
-Edited /private/tmp/quire-e2e-1t13Dk/ws/odd.xlsx: renamed 二 表 to 三表; set 三表!B1; set 三表!C1; set 三表!D1.
+Edited /private/tmp/quire-e2e-DzLhAc/ws/odd.xlsx: renamed 二 表 to 三表; set 三表!B1; set 三表!C1; set 三表!D1.
 ```
 
 43. `office_read`（is_error=false）
 
 ```
-/private/tmp/quire-e2e-1t13Dk/ws/odd.xlsx
+/private/tmp/quire-e2e-DzLhAc/ws/odd.xlsx
 Excel workbook: 2 sheets
 - 表一: A1:B3 (3 rows × 2 columns)
 - 三表: A1:D1 (1 rows × 4 columns)
@@ -584,19 +584,19 @@ Sheet "三表", A1:D1:
 44. `pptx_create`（is_error=false）
 
 ```
-Created /private/tmp/quire-e2e-1t13Dk/ws/lines.pptx (1 slide(s), 14818 bytes).
+Created /private/tmp/quire-e2e-DzLhAc/ws/lines.pptx (1 slide(s), 14820 bytes).
 ```
 
 45. `pptx_edit`（is_error=false）
 
 ```
-Edited /private/tmp/quire-e2e-1t13Dk/ws/lines.pptx: set text of s1.2.
+Edited /private/tmp/quire-e2e-DzLhAc/ws/lines.pptx: set text of s1.2.
 ```
 
 46. `office_read`（is_error=false）
 
 ```
-/private/tmp/quire-e2e-1t13Dk/ws/lines.pptx
+/private/tmp/quire-e2e-DzLhAc/ws/lines.pptx
 PowerPoint presentation: 1 slides, 33.9×19.1 cm. Refs [sN.k] name shapes for pptx_edit set_text.
 Layouts: Title Slide, Title and Content, Section Header, Two Content, Title Only, Blank
 
@@ -663,10 +663,10 @@ notes: 第一行 / 第二行 / 第三行 / 第四行
 | ✅ | SmartArt：在父节点的形状里改子节点那一行，子节点的数据跟着改，绘图里仍缩进一级；没有自带颜色的文字按形状样式（fontRef）显示为白色 |  |
 | ✅ | 表格：右键单元格在下方插入行、在右侧插入列，再删掉「周期」列，行列和网格宽度一起写进文件 |  |
 | ✅ | 组合：双击组合里的文本框直接改字，组合保持不变 |  |
-| ✅ | 大文件：脚本生成、公式不带结果的 2 万行表格打开时算出全部公式，用时 4.2 秒；函数核对页 71 个难点函数与 Excel 的答案一致（71/71） |  |
-| ✅ | 大文件：改 F2 后整本重算并写回（4.1 秒），汇总页 SUMIFS 合计与明细累计、SUMPRODUCT 两项核对都为 0 |  |
-| ✅ | 大文件：长文档按纸张分成 107 页，打开并排好版用时 1.3 秒 |  |
-| ✅ | 大文件：120 页演示文稿打开用时 1.1 秒，缩略图栏翻到最后一页 |  |
+| ✅ | 大文件：脚本生成、公式不带结果的 2 万行表格打开时算出全部公式，用时 4.1 秒；函数核对页 71 个难点函数与 Excel 的答案一致（71/71） |  |
+| ✅ | 大文件：改 F2 后整本重算并写回（3.9 秒），汇总页 SUMIFS 合计与明细累计、SUMPRODUCT 两项核对都为 0 |  |
+| ✅ | 大文件：长文档按纸张分成 107 页，打开并排好版用时 1.7 秒 |  |
+| ✅ | 大文件：120 页演示文稿打开用时 1.0 秒，缩略图栏翻到最后一页 |  |
 | ✅ | 标注：点工具栏的「标注」进入框选，在第 120 页拖框框住文本框后写下问题，弹窗里带上框选区域的截图；回车后聊天框上方只多一个「1 条标注」胶囊，卡片「大演示.pptx · 第 120 页 [s120.2]「原文」：问题」连同截图收在胶囊里，聊天框文字不变；形状描上虚线框、缩略图带圆点 |  |
 | ✅ | 文档：导航窗格列出长文档的 161 个标题，点「第 30 章」跳到第 79 页并高亮这一章，折叠后它下面的 3 个小节收起 |  |
 | ✅ | 标注：⇧⌘M 进入框选，框住标题和下一段，标注写成首尾两个段落编号 [p814]–[p815]；Esc 关掉不留痕迹 |  |
@@ -681,16 +681,16 @@ notes: 第一行 / 第二行 / 第三行 / 第四行
 
 | | 步骤 | 详情 |
 | --- | --- | --- |
-| ✅ | 准备：一份带两张图和一条批注的审阅稿；两个 profile，一个只有 quire，一个另装了代替 Alcove bridge 的假宿主 | dsh 0.2.1-rc.5 |
+| ✅ | 准备：一份带两张图和一条批注的审阅稿；两个 profile，一个只有 quire，一个另装了代替 Alcove bridge 的假宿主 | dsh 0.2.2-rc.5 |
 | ✅ | 没有 alcoveHost：office_preview 照旧写 HTML（Q28） |  |
 | ✅ | 没有 alcoveHost：不起服务，dsh 进程没有监听任何端口（Q1） |  |
 | ✅ | 拿到 alcoveHost：登记 .docx，地址是 http://127.0.0.1:端口/<32 位十六进制令牌>/?file={path}（Q2、Q4） |  |
-| ✅ | 只监听 127.0.0.1（Q3） | 127.0.0.1:62596 |
+| ✅ | 只监听 127.0.0.1（Q3） | 127.0.0.1:55962 |
 | ✅ | 令牌不对或没有令牌：页面和每个接口都答 404，不带任何内容（Q5） |  |
 | ✅ | 来源不对：别的来源、别的主机名、跨站的子资源和嵌入都答 403；窗格自己打开页面照常（Q6） |  |
 | ✅ | 只开工作区里的 Word 文件：..、绝对路径、指到外面的链接、别的类型都不开（Q7） |  |
 | ✅ | 只读：文档以 writable:false 打开，保存、撤销、重做、新建、另存、打印的接口都答 403，文件一个字节没变（Q8、Q16） |  |
-| ✅ | 图按地址给：文档数据里没有内嵌的图，每个地址取到的就是文件里那张图，可以一直缓存（Q10、Q11） | Word 文件 8658 字节，文档数据 3973 字节 |
+| ✅ | 图按地址给：文档数据里没有内嵌的图，每个地址取到的就是文件里那张图，可以一直缓存（Q10、Q11） | Word 文件 8703 字节，文档数据 3973 字节 |
 | ✅ | 改了文字：图的地址不变（Q12） |  |
 | ✅ | 删掉一张图：它的地址失效，留下的还在（Q13） |  |
 | ✅ | 无头 Chrome 当窗格 |  |
@@ -702,8 +702,8 @@ notes: 第一行 / 第二行 / 第三行 / 第四行
 | ✅ | 文件变了：几秒内原地换成新内容，不整页重载，图还在（Q19） |  |
 | ✅ | 标注框开着时不换内容：文件又变了，6 秒里正在写的标注和页面都不动；标注加上之后才换（Q20） |  |
 | ✅ | 下一条亲手输入的消息带走标注：在另一个会话里发消息，模型同一轮收到三条标注和三张截图；文件改过之前标的两条带着「编号可能已经错位，请按原文找」，之后标的那条没有；页面顶上的一栏随之消失（Q22、Q23） | 1. 标书/投标文件-审阅稿 +1.docx · [p3]「本项目的响应时间不超过 15 分钟，由驻场工程师负」：甲：响应时间写清楚依据 / 2. 标书/投标文件-审阅稿 +1.docx · [p7]「质保期为三年，自验收合格之日起算。」：丙：质保期和招标文件对一下 / 3. 标书/投标文件-审阅稿 +1.docx · [p8]「交货期为合同签订后 45 天。」：丁：交货期改成 30 天 |
-| ✅ | office_preview：请宿主把窗格开到这份文件的预览页，返回里不带地址，也不再写 HTML 文件（Q26） | Opened the preview of /private/tmp/quire-e2e-5WlXEz/ws/标书/投标文件-审阅稿 +1.docx in Alcove's pane, beside the conversation. |
-| ✅ | 宿主不让开：工具不报错，只在返回里说明原因（Q27） | The preview of /private/tmp/quire-e2e-5WlXEz/ws/标书/投标文件-审阅稿 +1.docx was not opened in Alcove's pane: the user has taken over the pane. The file itself is fine; the user can open the preview by clicking the file in Alcove. |
+| ✅ | office_preview：请宿主把窗格开到这份文件的预览页，返回里不带地址，也不再写 HTML 文件（Q26） | Opened the preview of /private/tmp/quire-e2e-60x9di/ws/标书/投标文件-审阅稿 +1.docx in Alcove's pane, beside the conversation. |
+| ✅ | 宿主不让开：工具不报错，只在返回里说明原因（Q27） | The preview of /private/tmp/quire-e2e-60x9di/ws/标书/投标文件-审阅稿 +1.docx was not opened in Alcove's pane: the user has taken over the pane. The file itself is fine; the user can open the preview by clicking the file in Alcove. |
 | ✅ | office_preview：表格照旧写 HTML（Q29） |  |
 | ✅ | 运行时退出：页面顶上显示「预览已断开，说「打开预览」重开」（Q24） |  |
 | ✅ | 重启后令牌换了，且 syncPins 失败时后续 stat 自动补发（含清空至 0 条，Q4） |  |
@@ -748,7 +748,7 @@ notes: 第一行 / 第二行 / 第三行 / 第四行
 | ✅ | S10　电话这类图形不读成 ★；字符表可以单独调 | 电话读成 🕿 |
 | ✅ | B6　列出原有的书签：标题上的、跨段的、表格格子里的 |  |
 | ✅ | N1–N17　Quick Look（Apple 的 Office 读取器）自己算出的自动编号和引擎一致 | 32 个带编号的段落逐个相同，正文、格子和嵌套表连着数这一点也一致；只在 Quick Look 不认的三处不同：w:isLgl（它写「一.1」）、列表重新开始（它接着数成「8)」）、内容控件里的表格行（它整行不读，后面少数一个） |
-| ✅ | 第二回合：假模型用 docx_edit 走限定替换，再让探针做替换、整格写入、书签、删范围、插表格、复制行、插图 | 59 次引擎调用 |
+| ✅ | 第二回合：假模型用 docx_edit 走限定替换，再让探针做替换、整格写入、书签、删范围、插表格、复制行、插图 | 65 次引擎调用 |
 | ✅ | K5　不带新字段、不用新操作时，Agent 的工具和编辑器的操作都和以前一样 | replace 带着 docx_edit 参数表里的 block、table、row、col 照旧在全文里找，遇到多处照旧报错；cell 的 text 照旧压成纯文字；delete 的 blocks 照旧留着分节符、不清图片；Markdown 的图和编辑器的 image 照旧 16 厘米；row 照旧不记字体 |
 | ✅ | R1　限定在一块里，别的块一个字不变；同样的限定经 docx_edit 也生效 | 只有这一段变了；docx_edit 带 block 和 nth 得到同样的段落 |
 | ✅ | R3　第 2 处：三处相同的空白只换中间一处 |  |
@@ -781,6 +781,7 @@ notes: 第一行 / 第二行 / 第三行 / 第四行
 | ✅ | R23　整格写入：格子开头是符号字体的方框时，新文字不跟着用符号字体 |  |
 | ✅ | R24　整格写入：内容控件里既有字又有嵌套表，旧字清掉、嵌套表留下 |  |
 | ✅ | R25　加高亮：空白后面同一个 run 里的制表符不跟着变 |  |
+| ✅ | R25　加高亮：替换跨过同一个 run 里的几个文字元素时，后面的制表符和文字也不跟着变 | [["【已填】",false,true],["",true,false],["ef",false,false]] |
 | ✅ | R1–R25　editDocx 也认这些写法 | replaced 1×; set t4 row 2 col 4 |
 | ✅ | B1　新书签起止成对，id 不和原有的撞 | id：1、2、4、5、3 |
 | ✅ | B2　书签圈住从起点块到终点块 |  |
@@ -802,6 +803,8 @@ notes: 第一行 / 第二行 / 第三行 / 第四行
 | ✅ | D11　最后一节本来就是空的：删别处的块不动它 |  |
 | ✅ | D12　整本删光：文末那一节靠继承拿的页眉自己带上 |  |
 | ✅ | D9　一头在被删范围里的书签，另一头也清掉 |  |
+| ✅ | D9　删掉加了书签的表格：表格旁边的书签标记一起清掉，跨到表格的书签也清掉 | [{"name":"前一段","from":"p1","to":"p1"}] |
+| ✅ | N19　下一级有 startOverride：上一级前进后，下一级回到改过的起始值 | 1 1.5 1.6 2 2.5 |
 | ✅ | D10　别的读者读到的内容：留下的都在，删掉的都不在 |  |
 | ✅ | D1–D9　editDocx 删同样的范围，得到同样的正文 |  |
 | ✅ | D5　Quick Look 读到的页眉：前两节还是原来第一节的，最后一节是它自己的 |  |
@@ -837,8 +840,8 @@ notes: 第一行 / 第二行 / 第三行 / 第四行
 | ✅ | P16　新格式的图片登记了内容类型 |  |
 | ✅ | P13　按范围删掉带图的段落，图片不在包里 |  |
 | ✅ | P14　还有别处在用的图片不清 | 两段共用的删一段还在；正文都删了，页眉还在用，部件留着 |
-| ✅ | unzip -t：写出的每个文件都是完整的 zip | 46 个文件 |
-| ✅ | Quick Look 打得开写出的每个文件 | 46 个文件 |
+| ✅ | unzip -t：写出的每个文件都是完整的 zip | 51 个文件 |
+| ✅ | Quick Look 打得开写出的每个文件 | 51 个文件 |
 
 Quick Look 画出的第一页：夹具本身，和删掉格式章以外的内容之后（页眉还在，标题的自动编号从「第三章」变成了「第一章」，Word 里也会这样重新数）。
 

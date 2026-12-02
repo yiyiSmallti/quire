@@ -158,6 +158,7 @@ async function suite (s, cleanup) {
   try {
     await run({}, work, process.execPath, [path.join(E2E, 'gen', 'tender.mjs'), lib, at('tender.docx'), at('tender.json')])
     M = JSON.parse(fs.readFileSync(at('tender.json'), 'utf8'))
+    await run({}, work, process.execPath, [path.join(E2E, 'gen', 'edge.mjs'), lib, at('edge.docx')])
     fs.writeFileSync(at('wide.png'), png(2000, 1000, (x, y) => [230 - (x >> 4), 240, 200 + (y >> 5)]))
     fs.writeFileSync(at('tall.png'), png(1440, 3000, (x, y) => [250, 235 - (y >> 5), 200 + (x >> 6)]))
     fs.writeFileSync(at('small.png'), png(400, 300, (x) => [90 + (x >> 2), 160, 220]))
@@ -387,6 +388,9 @@ async function suite (s, cleanup) {
       'r-symbol': ui('tender.docx', 'r-symbol.docx', [{ op: 'cell', table: M.tG, row: 2, col: 5, paras: ['ABC 123 满足'] }]),
       'r-ctl': ui('tender.docx', 'r-ctl.docx', [{ op: 'cell', table: M.tDev, row: 3, col: 6, paras: ['新的说明'] }]),
       'r-tab': ui('tender.docx', 'r-tab.docx', [{ op: 'replace', within: M.blankT, find: SP(8), replace: '【待填：户名】', format: { highlight: 'yellow' } }]),
+      // edge.docx p3: one run holding <w:t>ab</w:t><w:t>cd</w:t><w:tab/><w:t>ef</w:t>.
+      'r-tab2': ui('edge.docx', 'r-tab2.docx', [{ op: 'replace', within: 'p3', find: 'abcd', replace: '【已填】', format: { highlight: 'yellow' } }]),
+      'r-tab3': ui('edge.docx', 'r-tab3.docx', [{ op: 'replace', within: 'p9', find: 'ghij', replace: '【也填了】', format: { highlight: 'yellow' } }]),
       'k-image': ui('tender.docx', 'k-image.docx', [{ op: 'image', after: M.capA, src: 'wide.png', alt: '老写法' }]),
       'k-row': ui('tender.docx', 'k-row.docx', [{ op: 'row', table: M.tG, row: 2, action: 'below' }]),
       'k-delete': ui('tender.docx', 'k-delete.docx', [{ op: 'delete', blocks: [M.picA, M.picA2, M.grp] }])
@@ -415,6 +419,11 @@ async function suite (s, cleanup) {
       // The old delete leaves the last section without a block; the range that follows does not touch it.
       'd-empty0': ag('tender.docx', 'd-empty0.docx', [{ op: 'delete', blocks: [M.annex1, M.annexLast] }]),
       'd-empty': ui('d-empty0.docx', 'd-empty.docx', [{ op: 'delete', from: M.con1 }]),
+      // edge.docx: a bookmark around table t1 sits beside it, not in it; one more spans p1 to t1, one is on p1 alone.
+      'd-tbm0': ui('edge.docx', 'd-tbm0.docx', [{ op: 'bookmark', name: '表格', from: 't1' }, { op: 'bookmark', name: '跨到表格', from: 'p1', to: 't1' }, { op: 'bookmark', name: '前一段', from: 'p1' }]),
+      'd-tbm': ui('d-tbm0.docx', 'd-tbm.docx', [{ op: 'delete', from: 't1' }]),
+      'd-tbm-model': model('d-tbm.docx', 'd-tbm.json'),
+      'edge-model': model('edge.docx', 'edge-model.json'),
       't-style': ag('tender.docx', 't-style.docx', [
         { op: 'insert', after: M.pD, markdown: table3, tableStyle: 'Table Grid' },
         { op: 'append', markdown: table3.replace('甲', '丙'), tableStyle: 'a5' },
@@ -613,6 +622,17 @@ async function suite (s, cleanup) {
     const rs = all(done('r-tab').refs[M.blankT], 'w:r')
     same(JSON.stringify(rs.map((r) => [textOf(r), has(r, 'w:tab'), has(r, 'w:highlight'), has(r, 'w:u')])), JSON.stringify([['户名：', false, false, false], ['【待填：户名】', false, true, true], ['', true, false, true], ['（开户行）', false, false, false]]), '各个 run：文字、有没有制表符、高亮、下划线')
   })
+  T('R25', '加高亮：替换跨过同一个 run 里的几个文字元素时，后面的制表符和文字也不跟着变', () => {
+    const rs = all(done('r-tab2').refs.p3, 'w:r')
+    const look = rs.map((r) => [textOf(r), has(r, 'w:tab'), has(r, 'w:highlight')])
+    const lit = look.filter((r) => r[2])
+    must(lit.length === 1 && lit[0][0] === '【已填】' && !lit[0][1], `高亮的 run：${JSON.stringify(lit)}`)
+    must(look.some((r) => r[1] && !r[2]) && textOf(done('r-tab2').refs.p3) === '【已填】ef' && !all(done('r-tab2').refs.p3, 'w:t').some((t) => !t.kids.some((k) => k.text)), `各个 run：${JSON.stringify(look)}`)
+    const p9 = done('r-tab3').refs.p9
+    const ts = all(p9, 'w:t')
+    must(all(p9, 'w:r').length === 1 && ts.length === 1 && textOf(p9) === '【也填了】' && has(p9, 'w:highlight'), `后面什么都没有时：${xmlOf(p9)}`)
+    return JSON.stringify(look)
+  })
   T('R1–R25', 'editDocx 也认这些写法', () => {
     const doc = done('r-agent')
     const r = runsOf(doc.refs[B.A])[1]
@@ -729,6 +749,18 @@ async function suite (s, cleanup) {
   T('D9', '一头在被删范围里的书签，另一头也清掉', () => {
     const { starts, ends } = marks(DM())
     must(starts.length === 1 && ends.length === 1 && starts[0].attrs['w:name'] === '_cell_mark' && ends[0].attrs['w:id'] === starts[0].attrs['w:id'], `剩下的书签：${starts.map((x) => x.attrs['w:name'])}，${ends.length} 个终点`)
+  })
+  T('D9', '删掉加了书签的表格：表格旁边的书签标记一起清掉，跨到表格的书签也清掉', () => {
+    const { starts, ends } = marks(done('d-tbm'))
+    const bm = JSON.parse(fs.readFileSync(at('d-tbm.json'), 'utf8')).bookmarks
+    must(starts.length === 1 && ends.length === 1 && starts[0].attrs['w:name'] === '前一段', `剩下的书签：${starts.map((x) => x.attrs['w:name'])}，${ends.length} 个终点`)
+    same(JSON.stringify(bm.map((b) => [b.name, b.from, b.to])), JSON.stringify([['前一段', 'p1', 'p1']]), '模型列出的书签')
+    return JSON.stringify(bm)
+  })
+  T('N19', '下一级有 startOverride：上一级前进后，下一级回到改过的起始值', () => {
+    const labels = JSON.parse(fs.readFileSync(at('edge-model.json'), 'utf8')).blocks.filter((b) => b.label).map((b) => b.label)
+    same(labels.join(' '), '1 1.5 1.6 2 2.5', 'edge.docx 两级列表的编号')
+    return labels.join(' ')
   })
   let kept
   if (which('textutil')) kept = await run({}, ws, 'textutil', ['-convert', 'txt', '-stdout', 'd-main.docx']).catch((e) => e)
