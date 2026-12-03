@@ -108,8 +108,22 @@ export function parse (src) {
   return { prolog, root }
 }
 
-const escText = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-const escAttr = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;').replace(/\r/g, '&#13;').replace(/\n/g, '&#10;').replace(/\t/g, '&#9;')
+// XML 1.0 holds tab, line feed, carriage return, U+0020 to U+D7FF, U+E000
+// to U+FFFD and the planes above. A control character other than those
+// three, or U+FFFE or U+FFFF, in a part, even written as a character
+// reference, and Word, Excel or PowerPoint refuses the whole file; text
+// from a model or pasted from elsewhere can carry them. So none leaves
+// through here: vertical tab and form feed, which stand for a break, become
+// a space each, the others are dropped. Half of a surrogate pair on its own
+// never reached a file: it turns into U+FFFD when the bytes are made.
+// xmlSafe does that itself, so that the text a caller keeps or reports is
+// the text the file will hold; it is this rule on its own, for such callers.
+const CONTROLS = /[\x00-\x08\x0E-\x1F\u{FFFE}\u{FFFF}]/gu
+const HALVES = /[\u{D800}-\u{DFFF}]/gu
+export const xmlSafe = (s) => s.replace(/[\x0B\x0C]/g, ' ').replace(CONTROLS, '').replace(HALVES, '\u{FFFD}')
+
+const escText = (s) => xmlSafe(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+const escAttr = (s) => xmlSafe(String(s)).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;').replace(/\r/g, '&#13;').replace(/\n/g, '&#10;').replace(/\t/g, '&#9;')
 
 export function serializeNode (node, out = []) {
   if (node.text !== undefined) { out.push(escText(node.text)); return out }

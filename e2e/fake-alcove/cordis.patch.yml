@@ -1,0 +1,4 @@
+# Stand-in for @precinct/alcove-bridge in quire's end-to-end runs.
+- insert:
+    - id: quire-e2e-alcove
+      name: '@precinct/quire-e2e-alcove'

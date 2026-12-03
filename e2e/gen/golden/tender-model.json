@@ -1,0 +1,1578 @@
+{
+ "kind": "docx",
+ "blocks": [
+  {
+   "ref": "p1",
+   "kind": "p",
+   "style": null,
+   "look": "",
+   "align": "center",
+   "runs": [
+    {
+     "t": "text",
+     "text": "某某项目招标文件",
+     "b": true,
+     "size": 44
+    }
+   ]
+  },
+  {
+   "ref": "p2",
+   "kind": "p",
+   "style": "1",
+   "look": "1",
+   "heading": 1,
+   "list": {
+    "level": 0,
+    "ordered": true,
+    "mark": "1.",
+    "num": "1"
+   },
+   "runs": [
+    {
+     "t": "text",
+     "text": "总则"
+    }
+   ]
+  },
+  {
+   "ref": "p3",
+   "kind": "p",
+   "style": "2",
+   "look": "2",
+   "heading": 2,
+   "list": {
+    "level": 1,
+    "ordered": true,
+    "mark": "1.",
+    "num": "1"
+   },
+   "runs": [
+    {
+     "t": "text",
+     "text": "项目概况"
+    }
+   ]
+  },
+  {
+   "ref": "p4",
+   "kind": "p",
+   "style": null,
+   "look": "",
+   "runs": [
+    {
+     "t": "text",
+     "text": "本项目采购服务器和存储设备，详见采购需求。"
+    }
+   ]
+  },
+  {
+   "ref": "p5",
+   "kind": "p",
+   "style": "2",
+   "look": "2",
+   "heading": 2,
+   "list": {
+    "level": 1,
+    "ordered": true,
+    "mark": "2.",
+    "num": "1"
+   },
+   "runs": [
+    {
+     "t": "text",
+     "text": "投标人资格"
+    }
+   ]
+  },
+  {
+   "ref": "p6",
+   "kind": "p",
+   "style": "1",
+   "look": "1",
+   "heading": 1,
+   "list": {
+    "level": 0,
+    "ordered": true,
+    "mark": "2.",
+    "num": "1"
+   },
+   "runs": [
+    {
+     "t": "text",
+     "text": "采购需求"
+    }
+   ]
+  },
+  {
+   "ref": "p7",
+   "kind": "p",
+   "style": "2",
+   "look": "2",
+   "heading": 2,
+   "list": {
+    "level": 1,
+    "ordered": true,
+    "mark": "3.",
+    "num": "1"
+   },
+   "runs": [
+    {
+     "t": "text",
+     "text": "技术要求"
+    }
+   ]
+  },
+  {
+   "ref": "p8",
+   "kind": "p",
+   "style": "3",
+   "look": "3",
+   "heading": 3,
+   "list": {
+    "level": 2,
+    "ordered": true,
+    "mark": "1.",
+    "num": "1"
+   },
+   "runs": [
+    {
+     "t": "text",
+     "text": "硬件"
+    }
+   ]
+  },
+  {
+   "ref": "p9",
+   "kind": "p",
+   "style": null,
+   "look": "",
+   "list": {
+    "level": 0,
+    "ordered": true,
+    "mark": "1.",
+    "num": "2"
+   },
+   "runs": [
+    {
+     "t": "text",
+     "text": "设备应为全新。"
+    }
+   ]
+  },
+  {
+   "ref": "p10",
+   "kind": "p",
+   "style": null,
+   "look": "",
+   "list": {
+    "level": 0,
+    "ordered": true,
+    "mark": "2.",
+    "num": "2"
+   },
+   "runs": [
+    {
+     "t": "text",
+     "text": "支持双电源。"
+    }
+   ]
+  },
+  {
+   "ref": "t1",
+   "kind": "t",
+   "rows": [
+    [
+     {
+      "text": "序号",
+      "span": 1,
+      "g": 0,
+      "b": true
+     },
+     {
+      "text": "名称",
+      "span": 1,
+      "g": 1,
+      "b": true
+     },
+     {
+      "text": "技术参数",
+      "span": 1,
+      "g": 2,
+      "b": true
+     }
+    ],
+    [
+     {
+      "text": "1",
+      "span": 1,
+      "g": 0
+     },
+     {
+      "text": "服务器",
+      "span": 1,
+      "g": 1
+     },
+     {
+      "text": "CPU 不少于 28 核\n内存不少于 512GB\n原厂质保\n提供彩页",
+      "span": 1,
+      "g": 2
+     }
+    ],
+    [
+     {
+      "text": "2",
+      "span": 1,
+      "g": 0
+     },
+     {
+      "text": "存储",
+      "span": 1,
+      "g": 1
+     },
+     {
+      "text": "«核心指标 [nested table]",
+      "span": 1,
+      "g": 2,
+      "locked": true
+     }
+    ]
+   ],
+   "widths": [
+    60,
+    120,
+    373
+   ],
+   "borders": {
+    "top": "000000",
+    "left": "000000",
+    "bottom": "000000",
+    "right": "000000",
+    "insideH": "000000",
+    "insideV": "000000"
+   },
+   "header": true
+  },
+  {
+   "ref": "p11",
+   "kind": "p",
+   "style": null,
+   "look": "",
+   "list": {
+    "level": 0,
+    "ordered": true,
+    "mark": "3.",
+    "num": "2"
+   },
+   "runs": [
+    {
+     "t": "text",
+     "text": "提供三年质保。"
+    }
+   ]
+  },
+  {
+   "ref": "p12",
+   "kind": "p",
+   "style": "3",
+   "look": "3",
+   "heading": 3,
+   "list": {
+    "level": 2,
+    "ordered": true,
+    "mark": "2.",
+    "num": "1"
+   },
+   "runs": [
+    {
+     "t": "text",
+     "text": "软件"
+    }
+   ]
+  },
+  {
+   "ref": "p13",
+   "kind": "p",
+   "style": null,
+   "look": "",
+   "list": {
+    "level": 0,
+    "ordered": true,
+    "mark": "1.",
+    "num": "3"
+   },
+   "runs": [
+    {
+     "t": "text",
+     "text": "界面为简体中文。"
+    }
+   ]
+  },
+  {
+   "ref": "p14",
+   "kind": "p",
+   "style": null,
+   "look": "",
+   "list": {
+    "level": 0,
+    "ordered": true,
+    "mark": "1.",
+    "num": "4"
+   },
+   "runs": [
+    {
+     "t": "text",
+     "text": "支持国产操作系统。"
+    }
+   ]
+  },
+  {
+   "ref": "p15",
+   "kind": "p",
+   "style": null,
+   "look": "",
+   "list": {
+    "level": 0,
+    "ordered": true,
+    "mark": "2.",
+    "num": "4"
+   },
+   "runs": [
+    {
+     "t": "text",
+     "text": "支持国产数据库。"
+    }
+   ]
+  },
+  {
+   "ref": "p16",
+   "kind": "p",
+   "style": "2",
+   "look": "2",
+   "heading": 2,
+   "runs": [
+    {
+     "t": "text",
+     "text": "补充说明（不编号）"
+    }
+   ]
+  },
+  {
+   "ref": "p17",
+   "kind": "p",
+   "style": null,
+   "look": "",
+   "list": {
+    "level": 0,
+    "ordered": true,
+    "mark": "1.",
+    "num": "6"
+   },
+   "runs": [
+    {
+     "t": "text",
+     "text": "交货期"
+    }
+   ]
+  },
+  {
+   "ref": "p18",
+   "kind": "p",
+   "style": null,
+   "look": "",
+   "list": {
+    "level": 0,
+    "ordered": true,
+    "mark": "2.",
+    "num": "6"
+   },
+   "runs": [
+    {
+     "t": "text",
+     "text": "质保期"
+    }
+   ]
+  },
+  {
+   "ref": "p19",
+   "kind": "p",
+   "style": null,
+   "look": "",
+   "list": {
+    "level": 0,
+    "ordered": true,
+    "mark": "3.",
+    "num": "6"
+   },
+   "runs": [
+    {
+     "t": "text",
+     "text": "付款方式"
+    }
+   ]
+  },
+  {
+   "ref": "p20",
+   "kind": "p",
+   "style": null,
+   "look": "",
+   "list": {
+    "level": 0,
+    "ordered": true,
+    "mark": "1.",
+    "num": "7"
+   },
+   "runs": [
+    {
+     "t": "text",
+     "text": "培训"
+    }
+   ]
+  },
+  {
+   "ref": "p21",
+   "kind": "p",
+   "style": null,
+   "look": "",
+   "list": {
+    "level": 0,
+    "ordered": true,
+    "mark": "2.",
+    "num": "7"
+   },
+   "runs": [
+    {
+     "t": "text",
+     "text": "安装"
+    }
+   ]
+  },
+  {
+   "ref": "p22",
+   "kind": "p",
+   "style": null,
+   "look": "",
+   "list": {
+    "level": 0,
+    "ordered": true,
+    "mark": "3.",
+    "num": "7"
+   },
+   "runs": [
+    {
+     "t": "text",
+     "text": "验收"
+    }
+   ]
+  },
+  {
+   "ref": "p23",
+   "kind": "p",
+   "style": null,
+   "look": "",
+   "list": {
+    "level": 0,
+    "ordered": true,
+    "mark": "1.",
+    "num": "8"
+   },
+   "runs": [
+    {
+     "t": "text",
+     "text": "格式不认识的第一条"
+    }
+   ]
+  },
+  {
+   "ref": "p24",
+   "kind": "p",
+   "style": null,
+   "look": "",
+   "list": {
+    "level": 0,
+    "ordered": true,
+    "mark": "2.",
+    "num": "8"
+   },
+   "runs": [
+    {
+     "t": "text",
+     "text": "格式不认识的第二条"
+    }
+   ]
+  },
+  {
+   "ref": "p25",
+   "kind": "p",
+   "style": null,
+   "look": "",
+   "list": {
+    "level": 0,
+    "ordered": false,
+    "mark": "•",
+    "num": "9"
+   },
+   "runs": [
+    {
+     "t": "text",
+     "text": "靠另一套定义编号的一条"
+    }
+   ]
+  },
+  {
+   "ref": "p26",
+   "kind": "p",
+   "style": null,
+   "look": "",
+   "list": {
+    "level": 0,
+    "ordered": false,
+    "mark": "•",
+    "num": "5"
+   },
+   "runs": [
+    {
+     "t": "text",
+     "text": "带圆点的一条"
+    }
+   ]
+  },
+  {
+   "ref": "t2",
+   "kind": "t",
+   "rows": [
+    [
+     {
+      "text": "控件外面的一行",
+      "span": 1,
+      "g": 0
+     },
+     {
+      "text": "右边一格",
+      "span": 1,
+      "g": 1
+     }
+    ]
+   ],
+   "widths": [
+    273,
+    273
+   ],
+   "borders": {
+    "top": "000000",
+    "left": "000000",
+    "bottom": "000000",
+    "right": "000000",
+    "insideH": "000000",
+    "insideV": "000000"
+   },
+   "header": true
+  },
+  {
+   "ref": "p27",
+   "kind": "p",
+   "style": null,
+   "look": "",
+   "list": {
+    "level": 0,
+    "ordered": true,
+    "mark": "1.",
+    "num": "10"
+   },
+   "runs": [
+    {
+     "t": "text",
+     "text": "表格后面接着数"
+    }
+   ]
+  },
+  {
+   "ref": "p28",
+   "kind": "p",
+   "style": null,
+   "look": "",
+   "runs": [
+    {
+     "t": "text",
+     "text": "带星号的核心参数"
+    }
+   ]
+  },
+  {
+   "ref": "p29",
+   "kind": "p",
+   "style": null,
+   "look": "",
+   "runs": [
+    {
+     "t": "text",
+     "text": "是 "
+    },
+    {
+     "t": "text",
+     "text": "否 "
+    },
+    {
+     "t": "text",
+     "text": "适用"
+    }
+   ]
+  },
+  {
+   "ref": "p30",
+   "kind": "p",
+   "style": null,
+   "look": "",
+   "runs": [
+    {
+     "t": "text",
+     "text": "",
+     "font": "Wingdings"
+    },
+    {
+     "t": "text",
+     "text": "私用区里的星；"
+    },
+    {
+     "t": "text",
+     "text": "«重要",
+     "font": "Wingdings"
+    },
+    {
+     "t": "text",
+     "text": "键盘打出来的星"
+    }
+   ]
+  },
+  {
+   "ref": "p31",
+   "kind": "p",
+   "style": null,
+   "look": "",
+   "runs": [
+    {
+     "t": "text",
+     "text": "",
+     "font": "宋体"
+    },
+    {
+     "t": "text",
+     "text": "认不出字体的私用区字符"
+    }
+   ]
+  },
+  {
+   "ref": "p32",
+   "kind": "p",
+   "style": null,
+   "look": "",
+   "runs": [
+    {
+     "t": "text",
+     "text": "p",
+     "font": "Wingdings 3"
+    },
+    {
+     "t": "text",
+     "text": "三角；"
+    },
+    {
+     "t": "text",
+     "text": "",
+     "font": "Wingdings 2"
+    },
+    {
+     "t": "text",
+     "text": "参考号；"
+    },
+    {
+     "t": "text",
+     "text": "R",
+     "font": "Wingdings 2"
+    },
+    {
+     "t": "text",
+     "text": "打勾的框"
+    }
+   ]
+  },
+  {
+   "ref": "p33",
+   "kind": "p",
+   "style": null,
+   "look": "",
+   "runs": [
+    {
+     "t": "text",
+     "text": "",
+     "font": "Wingdings"
+    },
+    {
+     "t": "text",
+     "text": "电话：010-12345678"
+    }
+   ]
+  },
+  {
+   "ref": "p34",
+   "kind": "p",
+   "style": null,
+   "look": "",
+   "runs": [
+    {
+     "t": "text",
+     "text": "写在段落上的段前分页"
+    }
+   ]
+  },
+  {
+   "ref": "p35",
+   "kind": "p",
+   "style": null,
+   "look": "",
+   "runs": []
+  },
+  {
+   "ref": "p36",
+   "kind": "p",
+   "style": "1",
+   "look": "1",
+   "heading": 1,
+   "list": {
+    "level": 0,
+    "ordered": true,
+    "mark": "3.",
+    "num": "1"
+   },
+   "runs": [
+    {
+     "t": "text",
+     "text": "投标文件格式"
+    }
+   ]
+  },
+  {
+   "ref": "p37",
+   "kind": "p",
+   "style": "FormTitle",
+   "look": "FormTitle",
+   "runs": [
+    {
+     "t": "text",
+     "text": "一、投标函"
+    }
+   ]
+  },
+  {
+   "ref": "p38",
+   "kind": "p",
+   "style": null,
+   "look": "",
+   "runs": [
+    {
+     "t": "text",
+     "text": "投标人名称："
+    },
+    {
+     "t": "text",
+     "text": "          ",
+     "u": true
+    },
+    {
+     "t": "text",
+     "text": "（盖章）"
+    }
+   ]
+  },
+  {
+   "ref": "p39",
+   "kind": "p",
+   "style": null,
+   "look": "",
+   "runs": [
+    {
+     "t": "text",
+     "text": "地址："
+    },
+    {
+     "t": "text",
+     "text": "        ",
+     "u": true
+    },
+    {
+     "t": "text",
+     "text": "  电话："
+    },
+    {
+     "t": "text",
+     "text": "        ",
+     "u": true
+    },
+    {
+     "t": "text",
+     "text": "  传真："
+    },
+    {
+     "t": "text",
+     "text": "        ",
+     "u": true
+    }
+   ]
+  },
+  {
+   "ref": "p40",
+   "kind": "p",
+   "style": null,
+   "look": "",
+   "runs": [
+    {
+     "t": "text",
+     "text": "法定代表人："
+    },
+    {
+     "t": "text",
+     "text": "   ",
+     "u": true
+    },
+    {
+     "t": "text",
+     "text": "    ",
+     "u": true
+    },
+    {
+     "t": "text",
+     "text": "   ",
+     "u": true
+    },
+    {
+     "t": "text",
+     "text": "（签字）"
+    }
+   ]
+  },
+  {
+   "ref": "p41",
+   "kind": "p",
+   "style": null,
+   "look": "",
+   "runs": [
+    {
+     "t": "text",
+     "text": "日期：  "
+    },
+    {
+     "t": "text",
+     "text": "      ",
+     "u": true
+    },
+    {
+     "t": "text",
+     "text": "年"
+    }
+   ]
+  },
+  {
+   "ref": "p42",
+   "kind": "p",
+   "style": null,
+   "look": "",
+   "runs": [
+    {
+     "t": "text",
+     "text": "统一社会信用代码："
+    },
+    {
+     "t": "text",
+     "text": "【待填：统一社会信用代码】",
+     "font": "仿宋",
+     "u": true,
+     "size": 21,
+     "highlight": "FFFF00"
+    }
+   ]
+  },
+  {
+   "ref": "p43",
+   "kind": "p",
+   "style": null,
+   "look": "",
+   "runs": [
+    {
+     "t": "text",
+     "text": "户名："
+    },
+    {
+     "t": "text",
+     "text": "        \t",
+     "u": true
+    },
+    {
+     "t": "text",
+     "text": "（开户行）"
+    }
+   ]
+  },
+  {
+   "ref": "p44",
+   "kind": "p",
+   "style": "FormTitle",
+   "look": "FormTitle",
+   "runs": [
+    {
+     "t": "text",
+     "text": "二、法定代表人身份证明"
+    }
+   ]
+  },
+  {
+   "ref": "t3",
+   "kind": "t",
+   "rows": [
+    [
+     {
+      "text": "姓名",
+      "span": 1,
+      "g": 0
+     },
+     {
+      "text": "        ",
+      "span": 1,
+      "g": 1
+     },
+     {
+      "text": "职务",
+      "span": 1,
+      "g": 2
+     },
+     {
+      "text": "        ",
+      "span": 1,
+      "g": 3
+     }
+    ],
+    [
+     {
+      "text": "身份证号",
+      "span": 1,
+      "g": 0
+     },
+     {
+      "text": "        ",
+      "span": 3,
+      "g": 1
+     }
+    ]
+   ],
+   "widths": [
+    107,
+    167,
+    107,
+    167
+   ],
+   "borders": {
+    "top": "000000",
+    "left": "000000",
+    "bottom": "000000",
+    "right": "000000",
+    "insideH": "000000",
+    "insideV": "000000"
+   },
+   "header": true
+  },
+  {
+   "ref": "p45",
+   "kind": "p",
+   "style": null,
+   "look": "",
+   "runs": [
+    {
+     "t": "text",
+     "text": "日期：    年  月  日"
+    }
+   ]
+  },
+  {
+   "ref": "p46",
+   "kind": "p",
+   "style": null,
+   "look": "",
+   "runs": []
+  },
+  {
+   "ref": "p47",
+   "kind": "p",
+   "style": "FormTitle",
+   "look": "FormTitle",
+   "runs": [
+    {
+     "t": "text",
+     "text": "三、技术偏离表"
+    }
+   ]
+  },
+  {
+   "ref": "t4",
+   "kind": "t",
+   "rows": [
+    [
+     {
+      "text": "序号",
+      "span": 1,
+      "g": 0,
+      "b": true
+     },
+     {
+      "text": "名称",
+      "span": 1,
+      "g": 1,
+      "b": true
+     },
+     {
+      "text": "招标文件要求",
+      "span": 1,
+      "g": 2,
+      "b": true
+     },
+     {
+      "text": "投标响应",
+      "span": 1,
+      "g": 3,
+      "b": true
+     },
+     {
+      "text": "偏离情况",
+      "span": 1,
+      "g": 4,
+      "b": true
+     },
+     {
+      "text": "说明",
+      "span": 1,
+      "g": 5,
+      "b": true
+     }
+    ],
+    [
+     {
+      "text": "1",
+      "span": 1,
+      "g": 0
+     },
+     {
+      "text": "服务器",
+      "span": 1,
+      "g": 1
+     },
+     {
+      "text": "CPU 不少于 28 核",
+      "span": 1,
+      "g": 2
+     },
+     {
+      "text": "【待填：响应内容】\n [nested table]",
+      "span": 1,
+      "g": 3,
+      "fill": "FFF2CC",
+      "locked": true
+     },
+     {
+      "text": "…",
+      "span": 1,
+      "g": 4
+     },
+     {
+      "text": "",
+      "span": 1,
+      "g": 5
+     }
+    ],
+    [
+     {
+      "text": "2",
+      "span": 1,
+      "g": 0
+     },
+     {
+      "text": "存储",
+      "span": 1,
+      "g": 1
+     },
+     {
+      "text": "容量不少于 100TB",
+      "span": 1,
+      "g": 2
+     },
+     {
+      "text": "",
+      "span": 1,
+      "g": 3
+     },
+     {
+      "text": "",
+      "span": 1,
+      "g": 4
+     },
+     {
+      "text": " [nested table]",
+      "span": 1,
+      "g": 5,
+      "locked": true
+     }
+    ]
+   ],
+   "widths": [
+    53,
+    107,
+    280,
+    280,
+    107,
+    140
+   ],
+   "borders": {
+    "top": "000000",
+    "left": "000000",
+    "bottom": "000000",
+    "right": "000000",
+    "insideH": "000000",
+    "insideV": "000000"
+   },
+   "header": true
+  },
+  {
+   "ref": "p48",
+   "kind": "p",
+   "style": null,
+   "look": "",
+   "runs": []
+  },
+  {
+   "ref": "p49",
+   "kind": "p",
+   "style": "FormTitle",
+   "look": "FormTitle",
+   "runs": [
+    {
+     "t": "text",
+     "text": "四、货物说明一览表"
+    }
+   ]
+  },
+  {
+   "ref": "t5",
+   "kind": "t",
+   "rows": [
+    [
+     {
+      "text": "序号",
+      "span": 1,
+      "g": 0,
+      "b": true
+     },
+     {
+      "text": "货物名称",
+      "span": 1,
+      "g": 1,
+      "b": true
+     },
+     {
+      "text": "品牌",
+      "span": 1,
+      "g": 2,
+      "b": true
+     },
+     {
+      "text": "型号",
+      "span": 1,
+      "g": 3,
+      "b": true
+     },
+     {
+      "text": "数量",
+      "span": 1,
+      "g": 4,
+      "b": true
+     }
+    ],
+    [
+     {
+      "text": "1",
+      "span": 1,
+      "vmerge": "restart",
+      "g": 0
+     },
+     {
+      "text": "…",
+      "span": 1,
+      "g": 1
+     },
+     {
+      "text": "…",
+      "span": 1,
+      "g": 2
+     },
+     {
+      "text": "…",
+      "span": 1,
+      "g": 3
+     },
+     {
+      "text": " 满足",
+      "span": 1,
+      "g": 4
+     }
+    ],
+    [
+     {
+      "text": "",
+      "span": 1,
+      "vmerge": "continue",
+      "g": 0
+     },
+     {
+      "text": "合计",
+      "span": 1,
+      "g": 1
+     },
+     {
+      "text": "",
+      "span": 1,
+      "g": 2
+     },
+     {
+      "text": "",
+      "span": 1,
+      "g": 3
+     },
+     {
+      "text": "",
+      "span": 1,
+      "g": 4
+     }
+    ]
+   ],
+   "widths": [
+    53,
+    173,
+    113,
+    113,
+    100
+   ],
+   "borders": {
+    "top": "000000",
+    "left": "000000",
+    "bottom": "000000",
+    "right": "000000",
+    "insideH": "000000",
+    "insideV": "000000"
+   },
+   "header": true
+  },
+  {
+   "ref": "p50",
+   "kind": "p",
+   "style": "FormTitle",
+   "look": "FormTitle",
+   "runs": [
+    {
+     "t": "text",
+     "text": "五、技术偏离证明材料"
+    }
+   ]
+  },
+  {
+   "ref": "p51",
+   "kind": "p",
+   "style": null,
+   "look": "",
+   "align": "center",
+   "runs": [
+    {
+     "t": "img",
+     "n": 0,
+     "src": "<picture>",
+     "w": 200,
+     "h": 150
+    }
+   ]
+  },
+  {
+   "ref": "p52",
+   "kind": "p",
+   "style": null,
+   "look": "",
+   "align": "center",
+   "runs": [
+    {
+     "t": "text",
+     "text": "图 A 原有的图题"
+    }
+   ]
+  },
+  {
+   "ref": "p53",
+   "kind": "p",
+   "style": null,
+   "look": "",
+   "align": "center",
+   "runs": [
+    {
+     "t": "img",
+     "n": 0,
+     "src": "<picture>",
+     "w": 200,
+     "h": 150
+    }
+   ]
+  },
+  {
+   "ref": "p54",
+   "kind": "p",
+   "style": null,
+   "look": "",
+   "align": "center",
+   "runs": [
+    {
+     "t": "img",
+     "n": 0,
+     "src": "<picture>",
+     "w": 200,
+     "h": 75
+    }
+   ]
+  },
+  {
+   "ref": "p55",
+   "kind": "p",
+   "style": "1",
+   "look": "1",
+   "heading": 1,
+   "list": {
+    "level": 0,
+    "ordered": true,
+    "mark": "4.",
+    "num": "1"
+   },
+   "runs": [
+    {
+     "t": "text",
+     "text": "合同条款"
+    }
+   ]
+  },
+  {
+   "ref": "p56",
+   "kind": "p",
+   "style": null,
+   "look": "",
+   "runs": [
+    {
+     "t": "text",
+     "text": "合同条款正文一。"
+    }
+   ]
+  },
+  {
+   "ref": "p57",
+   "kind": "p",
+   "style": null,
+   "look": "",
+   "runs": [
+    {
+     "t": "text",
+     "text": "合同条款正文二。"
+    }
+   ]
+  },
+  {
+   "ref": "p58",
+   "kind": "p",
+   "style": null,
+   "look": "",
+   "runs": [
+    {
+     "t": "text",
+     "text": "附件：评分办法"
+    }
+   ]
+  },
+  {
+   "ref": "p59",
+   "kind": "p",
+   "style": null,
+   "look": "",
+   "runs": [
+    {
+     "t": "text",
+     "text": "附件正文。"
+    }
+   ]
+  }
+ ],
+ "styles": [
+  {
+   "id": "a",
+   "name": "Normal",
+   "look": "a"
+  },
+  {
+   "id": "1",
+   "name": "heading 1",
+   "look": "1"
+  },
+  {
+   "id": "2",
+   "name": "heading 2",
+   "look": "2"
+  },
+  {
+   "id": "3",
+   "name": "heading 3",
+   "look": "3"
+  },
+  {
+   "id": "FormTitle",
+   "name": "表单标题",
+   "look": "FormTitle"
+  }
+ ],
+ "looks": {
+  "1": {
+   "b": true,
+   "size": 32
+  },
+  "2": {
+   "b": true,
+   "size": 28
+  },
+  "3": {
+   "b": true,
+   "size": 24
+  },
+  "": {},
+  "FormTitle": {
+   "b": true,
+   "size": 32,
+   "align": "center"
+  },
+  "a": {}
+ },
+ "page": {
+  "width": 794,
+  "height": 1123,
+  "left": 113,
+  "right": 113,
+  "top": 113,
+  "bottom": 113,
+  "size": "A4",
+  "orient": "portrait",
+  "cols": 1,
+  "colSpace": 28
+ },
+ "header": {
+  "exists": false,
+  "text": "",
+  "editable": true
+ },
+ "footer": {
+  "exists": true,
+  "text": "附件页脚",
+  "editable": true,
+  "page": false
+ },
+ "comments": [],
+ "numbering": {
+  "1": [
+   {
+    "fmt": "chineseCounting",
+    "text": "第%1章",
+    "start": 1
+   },
+   {
+    "fmt": "decimal",
+    "text": "%1.%2",
+    "start": 1
+   },
+   {
+    "fmt": "chineseCounting",
+    "text": "（%3）",
+    "start": 1
+   },
+   {
+    "fmt": "decimal",
+    "text": "%4)",
+    "start": 1
+   }
+  ],
+  "2": [
+   {
+    "fmt": "decimal",
+    "text": "%1)",
+    "start": 1
+   }
+  ],
+  "3": [
+   {
+    "fmt": "decimal",
+    "text": "%1)",
+    "start": 1
+   }
+  ],
+  "4": [
+   {
+    "fmt": "decimal",
+    "text": "%1)",
+    "start": 1
+   }
+  ],
+  "5": [
+   {
+    "fmt": "bullet",
+    "text": "",
+    "start": 1
+   },
+   {
+    "fmt": "bullet",
+    "text": "",
+    "start": 1
+   },
+   {
+    "fmt": "bullet",
+    "text": "",
+    "start": 1
+   }
+  ],
+  "6": [
+   {
+    "fmt": "chineseCounting",
+    "text": "%1、",
+    "start": 9
+   }
+  ],
+  "7": [
+   {
+    "fmt": "chineseCounting",
+    "text": "%1、",
+    "start": 19
+   }
+  ],
+  "8": [
+   {
+    "fmt": "bogusFormat",
+    "text": "%1.",
+    "start": 1
+   }
+  ],
+  "9": [],
+  "10": [
+   {
+    "fmt": "decimal",
+    "text": "%1）",
+    "start": 1
+   }
+  ]
+ },
+ "notes": [],
+ "track": false,
+ "revs": {},
+ "toc": false
+}

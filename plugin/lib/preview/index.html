@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>预览</title>
+<style>
+html,body{height:100%;margin:0}
+body{display:flex;flex-direction:column;background:#fff;color:#1f2328;font:13px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+#qv-bar{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:6px 10px;border-bottom:1px solid #e3e5e8;background:#f6f7f8;font-size:12px;position:relative;z-index:50}
+#qv-note{flex:1 1 260px;min-width:0;color:#59636e}
+#qv-word{flex:none;height:26px;padding:0 10px;border:1px solid #cfd3d8;border-radius:6px;background:#fff;color:inherit;font:inherit;cursor:pointer}
+#qv-word:hover{background:#eceef1}
+#qv-word:disabled{opacity:.6;cursor:default}
+#qv-msg{flex:1 1 100%;color:#b42318}
+#qv-msg:empty{display:none}
+#qv-off{flex:1 1 100%;padding:4px 8px;border-radius:6px;background:#fde8e8;color:#b42318;font-weight:600}
+#qv-off[hidden]{display:none}
+/* Annotations wait here until the next message takes them. */
+#qv-waiting{flex:1 1 100%;display:flex;align-items:center;gap:8px;min-width:0}
+#qv-waiting[hidden]{display:none}
+#qv-pins-label{color:#59636e;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* The pill and its list are quire's own, made for the foot of a chat
+   composer: here the list drops down over the page instead. */
+#qv-pins .qpd{position:relative;margin:0;flex-direction:column-reverse}
+#qv-pins .qpd-hint{display:none}
+#qv-pins .qpd-list{position:absolute;top:100%;left:0;z-index:60;width:min(360px,calc(100vw - 20px));margin-top:4px;padding:6px;box-sizing:border-box;border:1px solid #e3e5e8;border-radius:12px;background:#fff;box-shadow:0 12px 32px rgba(0,0,0,.18)}
+#editor{flex:1;min-height:0;display:flex;flex-direction:column}
+#editor>.quire-host{flex:1;min-height:0}
+/* Read-only here, and said so above: the editor's own banner, and what
+   prints its plain page, stay out. */
+.quire .q-banner{display:none}
+.quire .q-btn[title^="打印"],.quire .q-btn[title^="打开打印对话框"]{display:none}
+</style>
+</head>
+<body>
+<div id="qv-bar">
+  <span id="qv-note">只读预览 · 示意分页，页眉页脚按最后一节显示，表格里的图不显示，页码以 Word 为准</span>
+  <button id="qv-word" type="button">用 Word 打开</button>
+  <div id="qv-off" hidden>预览已断开，说「打开预览」重开</div>
+  <div id="qv-msg"></div>
+  <div id="qv-waiting" hidden><div id="qv-pins"></div><span id="qv-pins-label"></span></div>
+</div>
+<div id="editor"></div>
+<script src="react.js"></script>
+<script src="react-dom.js"></script>
+<script src="boot.js"></script>
+<script src="client.js"></script>
+</body>
+</html>

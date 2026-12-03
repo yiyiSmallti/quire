@@ -460,7 +460,7 @@ async function documentSteps (s, p, ws, open) {
     await p.js(selectPara)
     await p.js(`const c = document.createElement('canvas'); c.width = 80; c.height = 40; const g = c.getContext('2d'); g.fillStyle = '#d33'; g.fillRect(0, 0, 80, 40); const b = await new Promise((r) => c.toBlob(r, 'image/png')); const dt = new DataTransfer(); dt.items.add(new File([b], 'red.png', { type: 'image/png' })); document.querySelector('.qd-page').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); return true`)
     await waitFile(docx, doc, (x) => count(x, '<w:drawing') === count(pics, '<w:drawing') + 1)
-    await p.waitJS(`return document.querySelectorAll('.qd-page img.qd-img').length === 2`, 10000)
+    await p.waitJS(`const ps = [...document.querySelectorAll('.qd-page img.qd-img')]; return ps.length === 2 && ps.every((i) => i.src.startsWith('data:image/') && i.complete && i.naturalWidth > 0)`, 10000)
   })
   s.step('文档：粘贴一张图片，插在当前段落后并保存进文件', err)
 

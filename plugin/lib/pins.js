@@ -4,6 +4,10 @@
 // a step the pre-step listener appends them to that step as one notice
 // message, each pin's picture as an image block, then forgets them. Kept in memory: a dsh restart drops pins
 // that were never sent.
+//
+// In Alcove the preview's pins wait per workspace instead (one dsh process
+// runs one workspace): the next typed message of any Session takes them,
+// and a pin made before its file changed says so (preview-host.js).
 import crypto from 'node:crypto'
 
 const MAX_PINS = 50
@@ -32,6 +36,10 @@ export function createPinStore () {
   }
   return {
     list: out,
+    snapshot (sid) {
+      const s = sessions.get(sid)
+      return { rev: s?.rev ?? 0, items: s?.items ? [...s.items] : [] }
+    },
     add (sid, p) {
       const s = slot(sid)
       if (s.items.length >= MAX_PINS) return out(sid)
@@ -42,7 +50,10 @@ export function createPinStore () {
         quote: cap(p?.quote, 200),
         extra: cap(p?.extra, 300),
         note: cap(p?.note, 4000),
-        thumb: typeof p?.thumb === 'string' && p.thumb.startsWith('data:image/') && p.thumb.length < 200000 ? p.thumb : ''
+        thumb: typeof p?.thumb === 'string' && p.thumb.startsWith('data:image/') && p.thumb.length < 200000 ? p.thumb : '',
+        // The file's version when the pin was made, where the server knows
+        // it (the preview in Alcove); elsewhere a pin has no such field.
+        ...(typeof p?.version === 'string' && p.version ? { version: cap(p.version, 64) } : {})
       }
       if (!pin.path || !pin.where) return out(sid)
       if (MEDIA.has(p?.image?.mediaType) && typeof p.image.data === 'string') {
@@ -71,6 +82,23 @@ export function createPinStore () {
       s.items = []
       return bump(sid, s)
     },
+    // consume drops only the pins whose id and text fields match an entry in
+    // ackItems, retaining any annotations added or edited while a turn started.
+    consume (sid, ackItems) {
+      const s = sessions.get(sid)
+      if (!s || !Array.isArray(ackItems) || !ackItems.length) return out(sid)
+      const byId = new Map(ackItems.filter((x) => x?.id).map((x) => [x.id, x]))
+      const before = s.items.length
+      s.items = s.items.filter((p) => {
+        const a = byId.get(p.id)
+        if (!a) return true
+        return p.note !== (a.note ?? '') ||
+          p.where !== (a.where ?? '') ||
+          p.quote !== (a.quote ?? '') ||
+          p.extra !== (a.extra ?? '')
+      })
+      return s.items.length === before ? out(sid) : bump(sid, s)
+    },
     // take hands the pins over to a step and forgets them.
     take (sid) {
       const s = sessions.get(sid)
@@ -91,6 +119,7 @@ function pinLine (p, i, pictured) {
   if (p.quote) s += `「${p.quote}」`
   if (p.extra) s += `（${p.extra}）`
   s += '：' + (p.note || '（没有写说明）')
+  if (p.moved) s += '\n（标注之后文件又被改过，编号可能已经错位，请按原文找）'
   if (pictured === true) s += '\n（下面是这处的截图）'
   else if (typeof pictured === 'string') s += `\n（截图没能附上：${pictured}）`
   return s
@@ -136,15 +165,18 @@ async function pinContent (items, attachments, logger) {
 
 // injectPins appends the Session's pins to a step that a typed message
 // opens. Steps without the person's own words (tool rounds, job wakeups)
-// leave the pins waiting.
-export function injectPins (ctx, store) {
+// leave the pins waiting. shared(), when it returns something, names a
+// bucket whose pins go along with any Session's message (the workspace's,
+// in Alcove), and moved(pin) says whether a pin's file changed since.
+export function injectPins (ctx, store, shared) {
   ctx.on('agent/pre-step', async ({ agent, signal }, next) => {
     const decision = await next()
     if (decision.kind === 'reject' || signal.aborted) return decision
     if (!decision.messages.some((m) => m?.source?.kind === 'user')) return decision
     const sid = agent?.session?.id
     if (!sid) return decision
-    const items = store.take(sid)
+    const also = shared?.()
+    const items = [...store.take(sid), ...(also ? store.take(also.bucket).map((p) => also.moved(p) ? { ...p, moved: true } : p) : [])]
     if (!items.length) return decision
     const files = [...new Set(items.map((p) => p.path))]
     const message = freeze({

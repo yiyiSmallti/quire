@@ -7,7 +7,8 @@
 // Parsing and writing need nothing but Node (lib/zip.js, lib/xml.js).
 //
 // office_preview writes the preview page to a file; in dsh web the file
-// preview sidebar shows the editor (lib/client.js) instead.
+// preview sidebar shows the editor (lib/client.js) instead, and in Alcove
+// the pane beside the conversation does (lib/preview-host.js).
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -19,6 +20,7 @@ import { readDocx, createDocx, editDocx } from './docx.js'
 import { readXlsx, createXlsx, editXlsx } from './xlsx.js'
 import { readPptx, createPptx, editPptx } from './pptx.js'
 import { registerUiRoutes } from './ui-host.js'
+import { startPreview } from './preview-host.js'
 
 export const name = 'quire'
 export const inject = ['tools', 'fs', 'workingDirectory']
@@ -75,6 +77,9 @@ const SLIDE = {
 // ------------------------------------------------------------ apply
 
 export function apply (ctx) {
+  // The preview service, while quire runs in Alcove (see the end of apply).
+  let preview
+
   async function writeNew (exec, args, kind, build) {
     const io = makeIO(ctx, exec)
     need(args.file_path, kind)
@@ -346,9 +351,16 @@ export function apply (ctx) {
       },
       async execute (args, exec) {
         const io = makeIO(ctx, exec)
-        need(args.file_path)
+        const kind = need(args.file_path)
         const r = await io.resolve(args.file_path)
         const buf = await io.read(r)
+        // In Alcove a Word file of the workspace opens in the pane beside
+        // the conversation. The result names no address: the page's carries
+        // a token. A refusal (the person is using the pane) is not a
+        // failure of the tool; the caller reads why and carries on.
+        const shown = kind === 'docx' ? await preview?.show(r.abs) : undefined
+        if (shown?.ok) return { text: `Opened the preview of ${r.abs} in Alcove's pane, beside the conversation.`, path: r.abs }
+        if (shown) return { text: `The preview of ${r.abs} was not opened in Alcove's pane: ${shown.reason}. The file itself is fine; the user can open the preview by clicking the file in Alcove.`, path: r.abs }
         const page = renderPage(r.abs, buf)
         const dir = path.join(os.tmpdir(), 'quire')
         fs.mkdirSync(dir, { recursive: true })
@@ -380,10 +392,39 @@ export function apply (ctx) {
 
   // dsh web: the editor in the file preview reads and saves through these
   // routes. Compositions without a browser Connection skip them.
-  // Annotations from the editor ride along with the next typed message.
+  // Annotations from the editor ride along with the next typed message; in
+  // Alcove, when alcoveHost.syncPins is available, preview.shared is omitted
+  // so Alcove delivers workspace pins once across all runtimes.
   const pins = createPinStore()
   ctx.inject(['connection'], (cctx) => registerUiRoutes(cctx, pins))
-  ctx.inject(['agents'], (actx) => injectPins(actx, pins))
+  ctx.inject(['agents'], (actx) => injectPins(actx, pins, () => preview?.shared))
+
+  // Alcove: its bridge provides alcoveHost once it is connected, whichever
+  // of the two plugins loads first. Only then does quire serve its page on
+  // 127.0.0.1 and register it for .docx; anywhere else this never runs. The
+  // workspace is the directory Alcove starts dsh in.
+  ctx.inject(['alcoveHost'], (hctx) => {
+    const host = hctx.alcoveHost
+    let gone = false
+    let mine
+    ;(async () => {
+      const p = await startPreview({ root: process.cwd(), host, pins, logger: ctx.logger })
+      if (gone) return p.close()
+      // Nobody will open a page Alcove did not take: stop serving it.
+      const r = await host.registerPreview({ extensions: ['.docx'], url: p.template }).catch((err) => ({ ok: false, reason: err?.message ?? String(err) }))
+      if (gone || !r?.ok) {
+        if (!gone) ctx.logger?.warn?.(`quire: Alcove did not take the preview: ${r?.reason}`)
+        return p.close()
+      }
+      mine = preview = p
+    })().catch((err) => ctx.logger?.warn?.(`quire: the preview service did not start: ${err?.message ?? err}`))
+    hctx.on('dispose', () => {
+      gone = true
+      if (!mine) return
+      if (preview === mine) preview = undefined
+      mine.close()
+    })
+  })
 
   ctx.inject(['systemPrompt'], (pctx) => {
     pctx.systemPrompt.section({

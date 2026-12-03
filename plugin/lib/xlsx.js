@@ -1,7 +1,7 @@
 // Excel workbooks: read sheets as tables, create from rows, edit cells,
 // styles and sheets, recalculate formulas, render for the preview pane.
 import { Package, NS, REL } from './pkg.js'
-import { el, text, doc, child, children, descendants, path as xpath, textContent, remove, clone, insertOrdered, serializeNode, isEl } from './xml.js'
+import { el, text, doc, child, children, descendants, path as xpath, textContent, remove, clone, insertOrdered, serializeNode, isEl, xmlSafe } from './xml.js'
 import { coreProps } from './docx.js'
 import crypto from 'node:crypto'
 import { sheetCharts, addChart, moveChart, deleteChart, editChart, refreshCharts, shiftCharts, sheetPics, addPic, movePic, deletePic } from './chart.js'
@@ -462,16 +462,22 @@ class Workbook {
 
   // ---------------------------------------------------------- sheets
 
+  // A sheet's name is taken in as the file will hold it (xmlSafe: no
+  // character XML cannot hold), here and in addSheet and renameSheet. So the
+  // checks for an empty name and for two sheets of one name see what Excel
+  // will see, and a sheet is found again under the name it was given.
   sheet (name) {
+    const key = typeof name === 'string' ? xmlSafe(name) : name
     const s = name === undefined || name === null || name === ''
       ? this.sheets[0]
-      : this.sheets.find((x) => x.name === name) ?? this.sheets.find((x) => x.name.toLowerCase() === String(name).toLowerCase())
+      : this.sheets.find((x) => x.name === key) ?? this.sheets.find((x) => x.name.toLowerCase() === String(key).toLowerCase())
     if (!s) throw new Error(`there is no sheet "${name}"; sheets: ${this.sheets.map((x) => x.name).join(', ')}`)
     if (!this.cache.has(s.part)) this.cache.set(s.part, new Sheet(this, s))
     return this.cache.get(s.part)
   }
 
   addSheet (name) {
+    if (typeof name === 'string') name = xmlSafe(name)
     if (!name || /[\\/?*[\]:]/.test(name) || name.length > 31) throw new Error(`"${name}" is not a valid sheet name (1–31 characters, none of \\ / ? * [ ] :)`)
     if (this.sheets.some((s) => s.name.toLowerCase() === name.toLowerCase())) throw new Error(`a sheet named "${name}" already exists`)
     const part = this.pkg.uniqueName('xl/worksheets/sheet#.xml')
@@ -493,6 +499,7 @@ class Workbook {
 
   renameSheet (from, to) {
     const s = this.sheet(from).info
+    if (typeof to === 'string') to = xmlSafe(to)
     if (!to || /[\\/?*[\]:]/.test(to) || to.length > 31) throw new Error(`"${to}" is not a valid sheet name`)
     if (this.sheets.some((x) => x !== s && x.name.toLowerCase() === to.toLowerCase())) throw new Error(`a sheet named "${to}" already exists`)
     const old = s.name
@@ -841,7 +848,9 @@ class Sheet {
     this.shared.delete(si)
   }
 
-  // set writes a value or formula into a cell.
+  // set writes a value or formula into a cell. Text is taken in as the file
+  // will hold it (xmlSafe), so that what formulas compute from it and cache
+  // agrees with what is stored.
   set (r, c, spec) {
     const cell = this.cell(r, c)
     const s = normalize(spec)
@@ -849,7 +858,7 @@ class Sheet {
       this.clearContent(cell)
       const p = this.p
       if (s.formula !== undefined) {
-        cell.kids.push(el(p + 'f', {}, [text(xlfn(String(s.formula).replace(/^=/, '')))]))
+        cell.kids.push(el(p + 'f', {}, [text(xlfn(xmlSafe(String(s.formula)).replace(/^=/, '')))]))
       } else if (s.value === null || s.value === undefined || s.value === '') {
         // Empty: nothing more.
       } else if (typeof s.value === 'number') {
@@ -860,7 +869,7 @@ class Sheet {
         cell.kids.push(el(p + 'v', {}, [text(s.value ? '1' : '0')]))
       } else {
         cell.attrs.t = 's'
-        cell.kids.push(el(p + 'v', {}, [text(String(this.wb.stringId(String(s.value))))]))
+        cell.kids.push(el(p + 'v', {}, [text(String(this.wb.stringId(xmlSafe(String(s.value)))))]))
       }
     }
     const style = styleProps(s)
@@ -1221,17 +1230,24 @@ export function editXlsx (buf, edits) {
       case 'add_sheet': {
         const sh = wb.addSheet(e.name)
         if (e.rows) { applyRows(sh, 'A1', e.rows, wrote); autoWidths(sh) }
-        report.push(`added sheet ${e.name}`)
+        report.push(`added sheet ${sh.info.name}`)
         break
       }
-      case 'rename_sheet':
+      // The names reported are the workbook's own, which is what the next
+      // call has to use.
+      case 'rename_sheet': {
+        const info = wb.sheet(e.sheet).info
+        const was = info.name
         wb.renameSheet(e.sheet, e.name)
-        report.push(`renamed ${e.sheet} to ${e.name}`)
+        report.push(`renamed ${was} to ${info.name}`)
         break
-      case 'delete_sheet':
+      }
+      case 'delete_sheet': {
+        const was = wb.sheet(e.sheet).info.name
         wb.deleteSheet(e.sheet)
-        report.push(`deleted sheet ${e.sheet}`)
+        report.push(`deleted sheet ${was}`)
         break
+      }
       case 'insert_rows': case 'delete_rows': case 'insert_cols': case 'delete_cols': {
         const sh = wb.sheet(e.sheet)
         const rowsAxis = e.op.endsWith('rows')

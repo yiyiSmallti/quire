@@ -273,8 +273,9 @@ export class Dsh {
   }
 
   // turn runs one dsh session turn in cwd with the fake model, over the SDK
-  // protocol on stdio. It returns dsh's stderr and the error, if any.
-  async turn (profile, cwd, model, prompt) {
+  // protocol on stdio. It returns dsh's stderr and the error, if any. A run
+  // with several turns gives each its own session.
+  async turn (profile, cwd, model, prompt, session = 'main-quire-e2e') {
     const [cmd, ...rest] = this.argv('--profile', profile)
     const child = spawn(cmd, rest, {
       cwd,
@@ -297,8 +298,8 @@ export class Dsh {
     const deadline = Date.now() + 4 * 60 * 1000
     const err = await attempt(async () => {
       await conn.call('initialize', { cwd, provider: 'deepseek-official', model: 'deepseek-flash' }, deadline)
-      await conn.call('session/prompt', { sessionId: 'main-quire-e2e', contentBlocks: [{ type: 'text', text: prompt }] }, deadline)
-      await conn.call('session/wait', { sessionId: 'main-quire-e2e' }, deadline)
+      await conn.call('session/prompt', { sessionId: session, contentBlocks: [{ type: 'text', text: prompt }] }, deadline)
+      await conn.call('session/wait', { sessionId: session }, deadline)
     })
     await conn.call('shutdown', null, Date.now() + 5000).catch(() => {})
     const timer = setTimeout(() => child.kill('SIGKILL'), 8000)
@@ -306,6 +307,55 @@ export class Dsh {
     clearTimeout(timer)
     if (asked.length) stderr += '\n[e2e] dsh asked the client: ' + asked.join(', ')
     return { stderr, err }
+  }
+
+  // start runs dsh on its SDK protocol in cwd and keeps it running, as
+  // Alcove keeps a workspace's runtime: prompt sends one message to a
+  // Session and waits for its turn; stop shuts dsh down.
+  async start (profile, cwd, model, cleanup, env = {}) {
+    const [cmd, ...rest] = this.argv('--profile', profile)
+    const child = spawn(cmd, rest, {
+      cwd,
+      env: { ...process.env, ...this.env, DEEPSEEK_API_KEY: 'sk-quire-e2e', DEEPSEEK_BASE_URL: model.url, ...env },
+      stdio: ['pipe', 'pipe', 'pipe']
+    })
+    let stderr = ''
+    child.stderr.on('data', (d) => { stderr += d })
+    const exited = new Promise((resolve) => child.on('close', resolve))
+    const failed = await new Promise((resolve) => {
+      child.on('spawn', () => resolve(null))
+      child.on('error', resolve)
+    })
+    if (failed) throw failed
+    const conn = new RpcConn(child.stdout, child.stdin, (method) => {
+      throw Object.assign(new Error(`the e2e client has no ${method}`), { code: -32601 })
+    })
+    let stopped = false
+    const stop = async () => {
+      if (stopped) return
+      stopped = true
+      await conn.call('shutdown', null, Date.now() + 5000).catch(() => {})
+      const timer = setTimeout(() => child.kill('SIGKILL'), 8000)
+      await exited
+      clearTimeout(timer)
+    }
+    cleanup.add(stop)
+    try {
+      await conn.call('initialize', { cwd, provider: 'deepseek-official', model: 'deepseek-flash' }, Date.now() + 2 * 60 * 1000)
+    } catch (err) {
+      await stop()
+      throw new Error(`${err.message}\n${tail(stderr, 20)}`)
+    }
+    return {
+      pid: child.pid,
+      stderr: () => stderr,
+      stop,
+      async prompt (sessionId, text) {
+        const deadline = Date.now() + 4 * 60 * 1000
+        await conn.call('session/prompt', { sessionId, contentBlocks: [{ type: 'text', text }] }, deadline)
+        await conn.call('session/wait', { sessionId }, deadline)
+      }
+    }
   }
 }
 
@@ -445,6 +495,44 @@ export function partsLike (file, prefix) {
   } catch { return '' }
 }
 
+// XML 1.0 holds tab, line feed, carriage return, U+0020 to U+D7FF, U+E000
+// to U+FFFD and the planes above; one character outside that set and a
+// part is not XML any more. badXml lists the XML parts of an Office file
+// that have such characters and, where xmllint (libxml2, a reader that is
+// not quire) is installed, the parts it refuses. work is a folder to unpack
+// into.
+const NOT_XML = /[^\x09\x0A\x0D\x20-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu
+export async function badXml (file, work) {
+  const bad = []
+  const dir = fs.mkdtempSync(path.join(work, 'xml-'))
+  const lint = which('xmllint')
+  let parts = 0
+  for (const e of unzip(fs.readFileSync(file))) {
+    if (!/\.(xml|rels|vml)$/.test(e.name)) continue
+    const data = e.data()
+    const odd = [...new Set(data.toString('utf8').match(NOT_XML) ?? [])].map((c) => 'U+' + c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0'))
+    if (odd.length) bad.push(`${e.name} 里有 ${odd.join('、')}`)
+    if (lint) {
+      const flat = path.join(dir, `${parts}.xml`)
+      fs.writeFileSync(flat, data)
+      try { await run({}, dir, lint, ['--noout', flat]) } catch (err) { bad.push(`xmllint 读不了 ${e.name}：${clip(String(err.out ?? err.message).split('\n')[0], 120)}`) }
+    }
+    parts++
+  }
+  return { bad, parts, lint: !!lint }
+}
+
+// ODD is text with everything that is hard to put into an XML part: four
+// control characters, U+FFFE and U+FFFF, which no part can hold; vertical
+// tab and form feed, which no part can hold either but which stand for a
+// break; half of a surrogate pair on its own; and three kinds a careless
+// cure would take along: a private-use character, one beyond the basic
+// plane, and U+FFFD. EVEN is what has to be left of it: the first group
+// gone, vertical tab and form feed a space each, the lone half U+FFFD,
+// the last three still there.
+export const ODD = '甲\x00\x01\x08\x1F乙丙\x0B丁\x0C戊己\u{FFFE}\u{FFFF}庚辛\u{D83D}壬\u{E000}\u{1F600}\u{FFFD}癸'
+export const EVEN = '甲乙丙 丁 戊己庚辛\u{FFFD}壬\u{E000}\u{1F600}\u{FFFD}癸'
+
 // waitFile waits until the part satisfies every condition (the editor
 // saves on its own, a moment after the change).
 export async function waitFile (file, part, ...conds) {
@@ -462,12 +550,12 @@ export async function waitFile (file, part, ...conds) {
 
 // ------------------------------------------------------------- writers
 
-// chart writes a small bar chart PNG for the documents to embed.
-export function chart (file) {
+// chart writes a small bar chart PNG for the documents to embed; bars are
+// [height, [r, g, b]], three of them.
+export function chart (file, bars = [[60, [0x44, 0x72, 0xc4]], [95, [0x44, 0x72, 0xc4]], [130, [0xed, 0x7d, 0x31]]]) {
   const W = 320
   const H = 180
   const px = Buffer.alloc(W * H * 4, 0xff)
-  const bars = [[60, [0x44, 0x72, 0xc4]], [95, [0x44, 0x72, 0xc4]], [130, [0xed, 0x7d, 0x31]]]
   bars.forEach(([h, c], i) => {
     for (let y = 170 - h; y < 170; y++) {
       for (let x = 40 + i * 90; x < 100 + i * 90; x++) {
@@ -497,10 +585,48 @@ export function chart (file) {
   ]))
 }
 
+// plainModel writes a document model for comparing: pictures ride in it
+// as data: URIs, whose bytes are checked against the file itself, so here
+// each becomes a placeholder.
+export const plainModel = (model) => JSON.stringify(model, (k, v) => (k === 'src' && typeof v === 'string' && v.startsWith('data:') ? '<picture>' : v), 1) + '\n'
+
+// png makes a picture of w × h pixels: paint(x, y) gives [r, g, b].
+export function png (w, h, paint) {
+  const rows = Buffer.alloc((w * 3 + 1) * h)
+  for (let y = 0; y < h; y++) {
+    const o = y * (w * 3 + 1)
+    for (let x = 0; x < w; x++) {
+      const c = paint(x, y)
+      rows[o + 1 + x * 3] = c[0]; rows[o + 2 + x * 3] = c[1]; rows[o + 3 + x * 3] = c[2]
+    }
+  }
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4)
+    len.writeUInt32BE(data.length)
+    const td = Buffer.concat([Buffer.from(type, 'latin1'), data])
+    const crc = Buffer.alloc(4)
+    crc.writeUInt32BE(zlib.crc32(td))
+    return Buffer.concat([len, td, crc])
+  }
+  const ihdr = Buffer.alloc(13)
+  ihdr.writeUInt32BE(w, 0)
+  ihdr.writeUInt32BE(h, 4)
+  ihdr[8] = 8 // bit depth
+  ihdr[9] = 2 // RGB
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(rows)), chunk('IEND', Buffer.alloc(0))
+  ])
+}
+
 // packPlugin packs ../plugin as npm would publish it (package/…), without
 // local tarballs, and returns the .tgz path.
 export function packPlugin (work) {
-  const dir = path.join(ROOT, 'plugin')
+  return packDir(path.join(ROOT, 'plugin'), path.join(work, 'plugin.tgz'))
+}
+
+// packDir packs a package folder into the .tgz at out.
+export function packDir (dir, out) {
   const blocks = []
   const walk = (rel) => {
     for (const d of fs.readdirSync(path.join(dir, rel), { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : 1)) {
@@ -511,7 +637,6 @@ export function packPlugin (work) {
   }
   walk('')
   blocks.push(Buffer.alloc(1024))
-  const out = path.join(work, 'plugin.tgz')
   fs.writeFileSync(out, zlib.gzipSync(Buffer.concat(blocks)))
   return out
 }
