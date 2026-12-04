@@ -1,15 +1,18 @@
-// Real dsh with the plugin package installed into an sdk-template profile:
+// Real Index with the packed Quire MCP server:
 // a fake model creates, reads and edits a Word document, an Excel workbook
 // and a PowerPoint deck, edits a document another program wrote, and
-// exports a preview. Readers that do not go through quire check the files:
+// requests a preview from the host. Readers that do not go through quire check the files:
 // textutil, Quick Look, unzip, and python-docx / openpyxl when installed.
 import fs from 'node:fs'
 import path from 'node:path'
-import { chromePath } from './chrome.mjs'
+import { Chrome, Page, chromePath } from './chrome.mjs'
 import {
-  Cleanup, Dsh, E2E, EVEN, ODD, REPORT, ROOT, badXml, check, chart, clip, findDsh, goList, keep, packPlugin,
-  quireTools, run, shortTemp, startModel, tail, unzip, which
+  Cleanup, E2E, EVEN, ODD, badXml, check, chart, clip, goList, keep,
+  quickLookBlocked, quireTools, run, runQuickLook, shortTemp, tail, unzip, which
 } from './harness.mjs'
+
+import { pack, startModel, turn as indexTurn } from './index-runtime.mjs'
+import { fakeHost, workspace } from './host.mjs'
 
 const reportMD = `# 季度报告（草稿）
 
@@ -31,12 +34,21 @@ const reportMD = `# 季度报告（草稿）
 > 数据截至 2026-09-30。
 `
 
-// legacyHTML becomes a .docx written by another program (macOS textutil).
-const legacyHTML = `<html><head><meta charset="utf-8"></head><body>
-<h1>旧文档</h1><p>第一段，由别的程序写的。</p><p>第二段需要改。</p>
-<ul><li>条目一</li><li>条目二</li></ul>
-<table border="1"><tr><td>甲</td><td>乙</td></tr><tr><td>丙</td><td>丁</td></tr></table>
-</body></html>`
+// RTF imports through Apple's native reader without the HTML helper.
+// Preserve the independently generated heading, body, list and table.
+const rtf = (s) => s.replace(/[^ -~]/g, (c) => String.raw`\u${c.charCodeAt(0)}?`)
+const legacyRTF = String.raw`{\rtf1\ansi\uc1
+{\fonttbl{\f0 Helvetica;}}
+{\*\listtable{\list\listtemplateid1{\listlevel\levelnfc23\leveljc0\levelfollow0\levelstartat1{\leveltext\'01\u8226?;}{\levelnumbers;}\fi-240\li480}\listid1}}
+{\*\listoverridetable{\listoverride\listid1\listoverridecount0\ls1}}
+\pard\f0\fs32\b ${rtf('旧文档')}\b0\par
+\pard\fs24 ${rtf('第一段，由别的程序写的。')}\par
+\pard ${rtf('第二段需要改。')}\par
+\pard\ls1\ilvl0\fi-240\li480{\listtext\u8226?\tab}${rtf('条目一')}\par
+\pard\ls1\ilvl0\fi-240\li480{\listtext\u8226?\tab}${rtf('条目二')}\par
+\trowd\cellx1400\cellx2800\pard\intbl ${rtf('甲')}\cell ${rtf('乙')}\cell\row
+\trowd\cellx1400\cellx2800\pard\intbl ${rtf('丙')}\cell ${rtf('丁')}\cell\row
+}`
 
 // pyCheck reads the files with python-docx and openpyxl.
 const pyCheck = `
@@ -71,7 +83,7 @@ function zipDiff (a, b) {
 }
 
 export async function vanilla (rep) {
-  const s = rep.section('原版 dsh')
+  const s = rep.section('Index 与 Quire MCP 工具')
   const cleanup = new Cleanup()
   try {
     await suite(s, cleanup)
@@ -81,38 +93,34 @@ export async function vanilla (rep) {
 }
 
 async function suite (s, cleanup) {
-  const dshBin = findDsh()
-  if (!dshBin) {
-    s.step('找到 dsh', new Error('PATH 上没有 dsh，也没设 QUIRE_E2E_DSH'))
-    return
-  }
   const work = shortTemp(cleanup)
-  const d = new Dsh(dshBin, work)
-  let ver = ''
-  let err = null
-  try {
-    const tgz = packPlugin(work)
-    const got = await d.install('quire-e2e', tgz)
-    ver = got.ver
-    err = check(got.dump.includes('id: quire') && got.dump.includes('@precinct/quire'), 'quire entry missing from dump-config')
-  } catch (e) { err = e }
-  if (!s.step('装进真实 dsh：sdk 模板 profile + quire 包，--dump-config 通过', err, 'dsh ' + ver)) return
-
   const ws = path.join(work, 'ws')
   fs.mkdirSync(ws, { recursive: true })
+  const root = workspace('vanilla', ws)
+  let err = null
+  let pkg
+  let host
+  try {
+    pkg = await pack(work)
+    host = await fakeHost(work, cleanup, root)
+    await host.startSidecar(pkg)
+  } catch (e) { err = e }
+  if (!s.step('从 npm 发布包启动 Quire 边车，宿主登记预览', err)) return
+
   const legacy = path.join(ws, 'legacy.docx')
   let haveTextutil = false
   err = null
   try {
     chart(path.join(ws, 'chart.png'))
     fs.writeFileSync(path.join(ws, 'notes.txt'), '不是 Office 文件\n')
-    const lib = path.join(ROOT, 'plugin', 'lib')
+    const lib = pkg.lib
     await run({}, work, process.execPath, [path.join(E2E, 'gen', 'review.mjs'), lib, path.join(ws, 'review.docx')])
     await run({}, work, process.execPath, [path.join(E2E, 'gen', 'smartart.mjs'), lib, path.join(ws, 'flow.pptx')])
     if (which('textutil')) {
-      const htmlPath = path.join(work, 'legacy.html')
-      fs.writeFileSync(htmlPath, legacyHTML)
-      await run({}, work, 'textutil', ['-convert', 'docx', '-output', legacy, htmlPath])
+      const input = path.join(work, 'legacy.rtf')
+      fs.writeFileSync(input, legacyRTF)
+      const output = await run({}, work, 'textutil', ['-convert', 'docx', '-output', legacy, input])
+      if (!fs.existsSync(legacy) || fs.statSync(legacy).size === 0) throw new Error(output.trim() || 'textutil produced no DOCX')
       haveTextutil = true
     }
   } catch (e) { err = e }
@@ -264,17 +272,17 @@ async function suite (s, cleanup) {
     script[12] = call('office_read', { file_path: 'report.docx' })
   }
   const model = await startModel(cleanup, script)
-  const turn = await d.turn('quire-e2e', ws, model, '写一份季度报告、一张预算表和一份汇报 PPT，然后按要求修改')
+  const turn = await indexTurn(work, root, model, cleanup, [pkg], '/office 写一份季度报告、一张预算表和一份汇报 PPT，然后按要求修改', 'vanilla', { hostEnv: host.env(root.id) })
   const res = model.results
   s.step('一个回合：假模型依次调用 quire 工具', turn.err, `模型收到 ${res.length} 个工具结果`)
   if (turn.err || res.length < script.length) {
-    console.error('dsh stderr: ' + tail(turn.stderr, 40))
-    if (!turn.err) s.step('工具结果齐全', new Error(`只有 ${res.length} 个；dsh stderr：${tail(turn.stderr, 8)}`))
+    console.error('Index stderr: ' + tail(turn.stderr, 40))
+    if (!turn.err) s.step('工具结果齐全', new Error(`只有 ${res.length} 个；Index stderr：${tail(turn.stderr, 8)}`))
     return
   }
   const have = quireTools(model.tools)
-  s.step('模型看到八个 quire 工具，系统提示里有 Office 文件的用法',
-    check(have.length === 8 && model.system.includes('zip archives: read them with office_read'), `tools = ${goList(have)}`), have.join('、'))
+  s.step('模型看到八个 Quire 工具，并从发布包加载 Office 技能说明',
+    check(have.length === 8 && model.system.includes('**office**') && model.prompt.includes('<skill_content name="office">') && model.prompt.includes('Read them with `office_read`'), `tools = ${goList(have)}`), have.join('、'))
 
   const ok = (i, cond, name) => s.step(name, check(cond && !res[i].isError, `result = ${shown(res[i])}`), clip(res[i].text, 300))
   const fails = (i, cond, name) => s.step(name, check(res[i].isError && cond, `result = ${shown(res[i])}`), clip(res[i].text, 300))
@@ -308,8 +316,8 @@ async function suite (s, cleanup) {
     ok(12, t[12].includes('第二段已改好') && t[12].includes('第一段，由别的程序写的。') && t[12].includes('丁'),
       'office_read 读回：改了的地方变了，其余内容都在')
   }
-  ok(13, t[13].includes('Wrote the preview'), 'office_preview（原版 dsh）：预览写成 HTML 文件')
-  fails(14, t[14].includes('sandbox') && t[14].includes('outside the workspace'), '沙箱 workspace-write：工作区外的路径拒绝写入')
+  ok(13, t[13].includes('Opened the preview') && host.sent('file.preview', 'mcp').some((call) => call.workspaceId === root.id && path.resolve(ws, call.params.path) === fs.realpathSync(path.join(ws, 'report.docx'))), 'office_preview：通过宿主通道打开改后的报告')
+  fails(14, t[14].includes('outside the workspace'), 'Quire 工作区边界：拒绝在工作区外写入')
   const outside = path.join(work, 'outside.xlsx')
   s.step('工作区外没有留下文件', check(!fs.existsSync(outside), `stat = ${outside} exists`))
   fails(15, t[15].includes('not a Word, Excel or PowerPoint file'), 'office_read 非 Office 文件：明确报错')
@@ -464,9 +472,10 @@ async function suite (s, cleanup) {
           continue
         }
         try {
-          await run({}, ws, 'qlmanage', ['-t', '-s', '900', '-o', ql, f])
+          await runQuickLook(ws, ['-t', '-s', '900', '-o', ql, f])
         } catch (e) {
           qerr = e
+          if (quickLookBlocked()) break
           continue
         }
         const png = path.join(ql, f + '.png')
@@ -486,32 +495,29 @@ async function suite (s, cleanup) {
     s.step('X5　Quick Look 给写进过这些字符的三个文件各出一张缩略图', oddThumbs.qerr, oddThumbs.made.join('、'))
   }
 
-  let preview = ''
-  const i = t[13].indexOf(' to ')
-  if (i >= 0) preview = t[13].slice(i + 4).split('; ')[0].replace(/;$/, '')
-  let perr = null
-  try {
-    const page = fs.readFileSync(preview, 'utf8')
-    perr = check(page.includes('季度报告（终稿）') && page.includes('data:image/png;base64,') &&
-      !page.includes('<script') && page.includes('Content-Security-Policy'), 'preview content')
-  } catch (e) { perr = e }
-  s.step('预览 HTML：内容是改后的文档，图片内联，没有脚本，带 CSP', perr, path.basename(preview))
-  if (!perr) {
-    keep(preview, 'vanilla-preview-report.html')
-    fs.rmSync(preview, { force: true })
-    const cp = chromePath()
-    if (cp) {
-      const shot = path.join(work, 'preview.png')
-      let err = null
-      try {
-        await run({}, work, cp, ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--window-size=1100,1500',
-          '--user-data-dir=' + path.join(work, 'chrome-shot'), '--screenshot=' + shot, 'file://' + path.join(REPORT, 'vanilla-preview-report.html')])
-        err = check(fs.existsSync(shot) && fs.statSync(shot).size > 10000, 'no screenshot')
-      } catch (e) { err = e }
-      if (s.step('Chrome 打开预览页截图', err, 'vanilla-preview-report.png')) {
-        keep(shot, 'vanilla-preview-report.png')
-        s.appendix += '\n预览页截图：\n\n![vanilla-preview-report.png](vanilla-preview-report.png)\n'
-      }
+  const url = host.url('report.docx', root.id)
+  const response = await fetch(url)
+  const csp = response.headers.get('content-security-policy') ?? ''
+  const open = await fetch(new URL('api/quire/open', url), {
+    method: 'POST',
+    headers: { origin: new URL(url).origin, 'content-type': 'application/json' },
+    body: JSON.stringify({ workspaceId: root.id, path: 'report.docx' })
+  })
+  const page = await open.text()
+  s.step('边车预览数据含改后的标题和图片地址，页面带 CSP', check(response.ok && csp.includes("frame-ancestors 'none'") && open.ok && page.includes('季度报告（终稿）') && page.includes('api/quire/image?workspace='), 'preview content'))
+  const cp = chromePath()
+  if (cp) {
+    let err = null
+    try {
+      const browser = await Chrome.start(cp, work, cleanup)
+      await browser.navigate(url)
+      await browser.waitLoaded()
+      const tab = new Page(browser)
+      await tab.waitJS(`return document.querySelector('.qd-page')?.textContent.includes('季度报告（终稿）') && [...document.querySelectorAll('img.qd-img')].some((i) => i.complete && i.naturalWidth)`, 20000)
+      await tab.shot('vanilla-preview-report.png')
+    } catch (e) { err = e }
+    if (s.step('Chrome 打开改好的报告和图片', err, 'vanilla-preview-report.png')) {
+      s.appendix += '\n![vanilla-preview-report.png](vanilla-preview-report.png)\n'
     }
   }
   for (const f of files) keep(path.join(ws, f), 'vanilla-' + f)

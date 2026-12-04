@@ -4,7 +4,7 @@
 
 这一页先于代码写成；写代码时发现的、独立审查指出的又补了几条。编号（`K1`、`R5`…）就是 `e2e/engine.mjs` 里断言的名字，报告 `e2e/report/quire-e2e.md` 的「引擎」一节按同样的编号列结果。
 
-测试怎么跑：真实 dsh 里装两个包，Quire 自己，和一个带着引擎文件拷贝的探针插件（`e2e/probe/`）；假模型让探针对一份手写 WordprocessingML 的招标文件（`e2e/gen/tender.mjs`）调这四个函数。写出的文件由不经过引擎的读者核对：测试自带的一个小 XML 读取器、textutil，以及 Quick Look 对 Office 文件的整本读取（`qlmanage -p`，Apple 自己的实现，会算自动编号、列书签、给图片尺寸和各节的页眉）。
+测试怎么跑：真实 Index 里装两个包，Quire 自己，和一个带着引擎文件拷贝的MCP 探针插件（由 `e2e/engine.mjs` 生成）；假模型让探针对一份手写 WordprocessingML 的招标文件（`e2e/gen/tender.mjs`）调这四个函数。写出的文件由不经过引擎的读者核对：测试自带的一个小 XML 读取器、textutil，以及 Quick Look 对 Office 文件的整本读取（`qlmanage -p`，Apple 自己的实现，会算自动编号、列书签、给图片尺寸和各节的页眉）。
 
 ## 不许变的
 
@@ -14,10 +14,10 @@
 
 | 编号 | 可能怎么错 | 断言 |
 | --- | --- | --- |
-| K1 | `readDocx` 的默认输出变了，`office_read` 跟着变 | 新夹具经真实 dsh 的 `office_read` 读出的文字，和改动前的引擎读出的基准文件逐字相同 |
+| K1 | `readDocx` 的默认输出变了，`office_read` 跟着变 | 新夹具经真实 Index 的 `office_read` 读出的文字，和改动前的引擎读出的基准文件逐字相同 |
 | K2 | `docxUiModel` 的默认输出多了、少了或改了字段，编辑器拿到的数据跟着变 | 新夹具的默认模型和改动前的引擎给出的基准 JSON 逐字相同 |
 | K3 | 现有用例有一步不过 | `vanilla`、`web` 两组照旧全过 |
-| K4 | 引擎拷进别的包跑不起来：依赖了编辑器、宿主或 dsh | 探针插件只带 `docx.js` 顺着 `import` 能走到的文件；清单里没有 `client.js`、`ui-host.js`、`index.js`，在真实 dsh 里能加载、能调 |
+| K4 | 引擎拷进别的包跑不起来：依赖了编辑器、宿主或运行时 | 探针插件只带 `docx.js` 顺着 `import` 能走到的文件；清单里没有 `client.js`、`ui-host.js`、`index.js`，在真实 Index 里能加载、能调 |
 | K5 | 老操作变了：Agent 的工具或者编辑器发的操作，结果和以前不同 | `replace` 带着 `block`、`table`、`row`、`col` 照旧在全文里找，遇到多处照旧报错；`cell` 带 `text` 仍是纯文字；`delete` 带 `blocks` 遇到分节符仍只清内容、删掉带图的段落不清图片；Markdown 里的图和编辑器的 `image` 仍按 16 厘米封顶、段落属性只有居中；`row` 复制出的行不记字体 |
 
 基准文件在 `e2e/gen/golden/`，是拿 `main` 的 `2cd7c3e` 的引擎读同一份夹具得到的。

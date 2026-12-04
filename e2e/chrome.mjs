@@ -4,7 +4,7 @@
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { REPORT, clip, sleep, which } from './harness.mjs'
+import { REPORT, clip, sleep, tail, which } from './harness.mjs'
 
 // chromePath finds Chrome or Edge, or QUIRE_E2E_CHROME.
 export function chromePath () {
@@ -31,8 +31,11 @@ export class Chrome {
     c.proc = spawn(bin, ['--headless=new', '--remote-debugging-pipe', '--no-first-run', '--no-default-browser-check',
       '--disable-extensions', '--disable-background-networking', '--disable-sync', '--window-size=1200,900',
       '--user-data-dir=' + path.join(work, 'chrome-profile'), 'about:blank'],
-    { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] })
-    const exited = new Promise((resolve) => c.proc.on('close', resolve))
+    { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] })
+    let stderr = ''
+    c.proc.stderr.setEncoding('utf8')
+    c.proc.stderr.on('data', (d) => { stderr = tail(stderr + d, 20) })
+    const exited = new Promise((resolve) => c.proc.on('close', (code, signal) => resolve({ code, signal })))
     cleanup.add(async () => { c.proc.kill('SIGKILL'); await exited })
     const err = await new Promise((resolve) => {
       c.proc.on('spawn', () => resolve(null))
@@ -42,10 +45,16 @@ export class Chrome {
     c.w = c.proc.stdio[3]
     c.w.on('error', () => {})
     c.#read(c.proc.stdio[4])
-    const { targetId } = await c.send('', 'Target.createTarget', { url: 'about:blank' }, 20000)
-    const { sessionId } = await c.send('', 'Target.attachToTarget', { targetId, flatten: true }, 20000)
-    c.session = sessionId
-    await c.send(c.session, 'Page.enable', {}, 20000)
+    try {
+      const { targetId } = await c.send('', 'Target.createTarget', { url: 'about:blank' }, 20000)
+      const { sessionId } = await c.send('', 'Target.attachToTarget', { targetId, flatten: true }, 20000)
+      c.session = sessionId
+      await c.send(c.session, 'Page.enable', {}, 20000)
+    } catch (err) {
+      const status = await Promise.race([exited, sleep(350).then(() => null)])
+      const cause = status ? ` (exit ${status.signal || status.code})` : ''
+      throw new Error(`Headless Chrome DevTools startup failed${cause}: ${err.message}${stderr ? '\n' + stderr : ''}`)
+    }
     return c
   }
 
@@ -134,19 +143,7 @@ window.__q = {
   // reveal opens the ribbon tab a toolbar control sits on.
   reveal (n) { const p = n?.closest?.('.q-panel'); if (p && p.hidden) [...document.querySelectorAll('.quire .q-tab')].find((t) => t.textContent === p.dataset.tab)?.click(); return n },
   vis (e) { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 },
-  // byText finds host UI by its text; the editor's own tabs (it has a
-  // 文件 tab too) never count.
-  byText (text, right) {
-    const own = (e) => [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.data).join('').trim()
-    // Text in a display: contents box is shown by the nearest box around it.
-    const shown = (e) => { while (e && !this.vis(e)) e = e.parentElement; return e }
-    const all = [...document.querySelectorAll('body *')].filter((e) => own(e) === text && !e.closest('.quire')).map(shown).filter(Boolean)
-    const pick = right ? all.filter((e) => e.getBoundingClientRect().left > innerWidth / 2) : all
-    return pick[pick.length - 1]
-  },
-  // draft is the chat composer's text.
-  draft () { return document.querySelector('[data-lexical-editor="true"]')?.innerText ?? '' },
-  // pins is the annotation cards above the composer, as their text.
+  // Pins waiting in the standalone page's annotation dock.
   pins () { return [...document.querySelectorAll('.qpd-card')].map((c) => c.querySelector('.qpd-where').textContent + '：' + (c.querySelector('.qpd-note')?.textContent ?? '')) },
   // cur is the editor on screen; other tabs keep theirs in the page.
   cur () { return [...document.querySelectorAll('.quire')].find((q) => this.vis(q)) },
@@ -171,7 +168,7 @@ export const pt = (v) => ({ x: v?.x ?? v?.X, y: v?.y ?? v?.Y })
 
 export const jsStr = (s) => JSON.stringify(s)
 
-// Page drives the dsh web page with real input events.
+// Page drives the standalone editor with real input events.
 export class Page {
   constructor (c) { this.c = c }
 
@@ -221,9 +218,6 @@ export class Page {
     await this.click(at.x, at.y, n)
   }
 
-  clickText (text, right) {
-    return this.clickJS(`return __q.centre(__q.byText(${jsStr(text)}, ${right}))`)
-  }
 
   async drag (x1, y1, x2, y2) {
     const steps = [['mousePressed', x1, y1], ['mouseMoved', (x1 + x2) / 2, (y1 + y2) / 2], ['mouseMoved', x2, y2], ['mouseReleased', x2, y2]]

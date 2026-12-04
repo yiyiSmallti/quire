@@ -1,0 +1,17 @@
+{
+  "name": "@precinct/quire-engine-consumer",
+  "version": "1.0.0",
+  "type": "module",
+  "alcove": {
+    "protocol": 1,
+    "host": ">=0.2.0",
+    "capabilities": [],
+    "profiles": ["personal"],
+    "mcp": {
+      "engine": {
+        "command": "node",
+        "args": ["${package}/mcp.mjs"]
+      }
+    }
+  }
+}

@@ -2,42 +2,18 @@
 
 <h1 align="center">Quire</h1>
 
-让 dsh 里的 Agent 像处理文本文件一样处理 Word 文档（.docx）、Excel 表格（.xlsx）和 PowerPoint 演示文稿（.pptx）：读出带编号的结构化内容，从零新建，按需修改。只改要改的地方，样式、批注、图表、母版这些没碰到的内容原样写回。
+Quire 是 Alcove 的 Word（.docx）、Excel（.xlsx）和 PowerPoint（.pptx）文档插件：Agent 通过 MCP 读出带编号的内容、新建及修改文件，人通过独立的 Node 边车预览、编辑和标注。文档引擎只改请求指定的内容，保留其它样式、批注、图表和母版。
 
-- **原版 dsh 就能用**：装上插件包即可，纯 JS、零依赖，不需要 Office、LibreOffice 或任何服务端。
-- **dsh web 里能直接编辑**：右侧边栏打开工作区里的 Office 文件时，用 Quire 编辑器代替官方只读预览，人可以直接改、给 Agent 做标注。
+插件为零运行时依赖的 Node ESM，要求 Node >=20、Alcove >=0.2.0。工具经 Alcove 的 MCP 配置交给 Index、pi 或 Codex；本仓库 e2e 验证真实 Index。不需要 dsh 或 Office 服务端。
 
-Quire（一叠对折的纸，书的一帖）。
-
-![dsh web 里的 Quire：左边是对话，右边编辑季度报告，聊天框上方是一条带截图的标注](docs/images/overview.webp)
-
-## 安装
-
-dsh 还没有官方插件市场，下面几种方式任选其一，装进任何带文件系统插件的 profile（例如 web、sdk 模板）。
-
-**npm**：dsh web 侧栏「插件」→「添加插件」输入 `@precinct/quire`，或
+## 打包与安装
 
 ```bash
-dsh plugin --profile web add @precinct/quire
+cd plugin
+npm pack --ignore-scripts
 ```
 
-**GitHub**（包在仓库的 `plugin/` 子目录）：
-
-```bash
-dsh plugin --profile web add "git+https://github.com/yiyiSmallti/quire.git#main&path:/plugin"
-```
-
-**插件市场索引**：在「插件」页「实验性插件」里启用「自定义插件市场」，到「发现」标签页添加索引源 `https://raw.githubusercontent.com/yiyiSmallti/quire/main/market/index.json`，即可搜索并一键安装。索引文件是 [market/index.json](market/index.json)（dsh 插件市场索引 format 1）。
-
-**本地源码**：
-
-```bash
-(cd plugin && pnpm pack)
-```
-
-```bash
-dsh plugin --profile <profile> add plugin/precinct-quire-0.2.0.tgz
-```
+将生成的 `precinct-quire-0.2.0.tgz` 按 Alcove 插件安装流程安装；发布签名由外部发布流程提供。本次源码迁移不发布包。包内 `alcove.mcp.office` 启动 `lib/mcp.mjs`，`alcove.sidecar.node` 启动 `lib/sidecar.mjs`，`alcove.skillDirs` 提供 Office 使用说明。包不再包含 dsh bundle、Cordis patch 或客户端注入声明。
 
 ## Agent 工具
 
@@ -47,19 +23,19 @@ dsh plugin --profile <profile> add plugin/precinct-quire-0.2.0.tgz
 | `docx_create` / `docx_edit` | Markdown 新建 Word（标题、粗斜体、列表、表格、图片、引用、分页）；替换文字（跨格式片段也能匹配）、在块前后插入、改写或删除块、改单元格、追加；批注、回复、解决，接受或拒绝修订，开关修订 |
 | `xlsx_create` / `xlsx_edit` | 二维数组新建工作簿，`=` 开头是公式；写单元格或区域、设数字格式和样式、列宽、冻结、清空、增删改名工作表（公式跟着改名）、插入删除行列（公式、图表跟着移）、按区域加图表并改类型和外观（数据标签、图例、轴标题、数值轴范围、网格线）。自带公式求值器（约 110 个函数，支持数组运算），写完立即整本重算并缓存结果；打开不带公式结果的文件时先算一遍 |
 | `pptx_create` / `pptx_edit` | 标题页、章节页、要点页、两栏页、空白页，可带表格、图片、备注；替换文字、改形状文字（含 SmartArt 节点和组合里的形状）、加页（用文件自己的版式）、复制、删除、移动、改备注 |
-| `office_preview` | 把预览写成 HTML 文件并返回路径；在 Alcove 里，工作区里的 Word 文件改为请 Alcove 在对话旁的窗格里打开预览 |
+| `office_preview` | 经宿主 `file.preview` 在 Alcove 窗格打开对应文件的预览；宿主拒绝打开时返回原因 |
 
-写入是原子的（同目录临时文件再 rename），遵守 dsh 的沙箱策略（`read-only` 不写，`workspace-write` 只写工作区内）；文件被 Office 打开着（有 `~$` 锁文件）时拒绝修改，提示先关掉。交给工具的文字里如果带着 XML 放不进去的控制字符（模型的回答里偶尔会有），写文件时去掉，垂直制表符和换页符换成空格；不去掉的话 Office 会拒绝打开整个文件。
+写入是原子的（同目录临时文件再 rename），只访问 `ALCOVE_WORKSPACE_DIR` 内的文件及图片（解析符号链接后检查），`ALCOVE_READ_ONLY=1` 拒绝写入；文件被 Office 打开着（有 `~$` 锁文件）时拒绝修改，提示先关掉。交给工具的文字里如果带着 XML 放不进去的控制字符（模型的回答里偶尔会有），写文件时去掉，垂直制表符和换页符换成空格；不去掉的话 Office 会拒绝打开整个文件。
 
-## dsh web 编辑器
+## 边车编辑器
 
-在 dsh web 右侧边栏打开工作区里的 .docx/.xlsx/.pptx 就会进入 Quire 编辑器。
+在 Alcove 文件窗格打开 .docx/.xlsx/.pptx，或调用 `office_preview`，即可进入边车提供的 Quire 编辑器。个人工作区可编辑；插件托管的工作区只读，因为当前边车协议不返回其运行时的写入策略。
 
-**界面**：顶部是 Office 式的功能区选项卡，Word 蓝、Excel 绿、PowerPoint 红三种主色，跟随 dsh 的明暗主题，记住上次用的选项卡。最前面是「文件」：新建空白 Word/Excel/PowerPoint、另存副本、导出 PDF、打印、键盘快捷键（⌘/）。三种文件都有右键菜单、查找替换（⌘F）、⌘S 立即保存，底部状态栏带页数/字数/选区统计和缩放滑块。
+**界面**：顶部是 Office 式的功能区选项卡，Word 蓝、Excel 绿、PowerPoint 红三种主色，记住上次用的选项卡。最前面是「文件」：新建空白 Word/Excel/PowerPoint、另存副本、导出 PDF、打印、键盘快捷键（⌘/）。三种文件都有右键菜单、查找替换（⌘F）、⌘S 立即保存，底部状态栏带页数/字数/选区统计和缩放滑块。
 
 **保存与撤销**：改动自动保存回原文件；撤销/重做按操作步骤记录（最多 100 步），下拉列表能一次撤销多步；Agent 同时改了文件时编辑器自动重载，不会互相覆盖。
 
-**标注**：点顶行橙色的「标注」（或 ⇧⌘M）进入框选，在文件上拖框框住要说的单元格、文字或形状（单击标一处），写下问题，同时自动截下框选的范围。标注收在聊天框上方的「N 条标注」胶囊里，点开才列出每条的截图、文件、位置编号和原文，可改写说明、单条移除或一键清空，不占用聊天框文字。下一条消息发出时，这些标注连同截图（以图片形式）随消息一起交给 Agent；还没发送的标注在编辑器原处标出。
+**标注**：点顶行橙色的「标注」（或 ⇧⌘M）进入框选，在文件上拖框框住要说的单元格、文字或形状（单击标一处），写下问题，同时自动截下框选的范围。标注收在预览页上方的「N 条标注」胶囊里，点开才列出每条的截图、文件、位置编号和原文，可改写说明、单条移除或一键清空，不占用聊天框文字。下一条消息发出时，这些标注连同截图（以图片形式）随消息一起交给 Agent；还没发送的标注在编辑器原处标出。
 
 **表格**（开始、插入、页面布局、公式、数据、审阅、视图）：
 
@@ -92,49 +68,48 @@ dsh plugin --profile <profile> add plugin/precinct-quire-0.2.0.tgz
 - 切换效果与进入、强调、退出、动作路径动画（动画窗格、编辑区序号、预览）。
 - 全屏放映与演示者视图（计时、下一张、备注）；浏览器拦截观众窗口时改在本窗口全屏显示。
 
-## Alcove 里的预览
+## 宿主通道与预览生命周期
 
-Alcove 没有 dsh web，对话旁边有一个窗格。Quire 在 Alcove 里运行时，在「文件」里点一份 .docx，或者让 Agent 调 `office_preview`，窗格里打开的就是上面这个编辑器，只读：按页显示、带页眉页脚，不能改字，可以框选标注；要改就点顶上的「用 Word 打开」。窄窗格里导航窗格和批注栏默认收起。
+边车在 stdio 上回答 `hello {protocol:1}`，返回包名、版本和空 `uiContributions`。握手完成后，它监听 `127.0.0.1` 的随机端口，并通过 `preview.register` 登记 `.docx`、`.xlsx`、`.pptx`。URL 模板同时包含 `{path}` 和 `{workspace}`；每次重启重新登记新地址。页面请求带工作区 ID，边车向 `workspace.get {id}` 查询根目录，文件及本地图片均不得越过该目录。地址使用随机令牌，并检查 Host、Origin 和 Sec-Fetch-Site；页面所需 React 及脚本全部随包提供。
 
-- **页面从哪来**：Alcove 的 bridge 提供 `alcoveHost` 服务时，Quire 才在 dsh 进程里起一个只监听 127.0.0.1 的小服务并登记 `.docx`（`package.json` 的 `alcove.previews`）。地址带一段 128 位随机令牌，服务只认发给本机这个端口的请求，不给别的来源的网页放行；它只读地打开工作区里的 Word 文件。别处没有这个服务，行为和以前一样。
-- **跟着文件变**：页面每两秒问一次文件变了没有，变了就原地换内容，不整页重载；正在写标注时不换。图片按内容定的地址单独取，文档数据不随图片变大。运行时退出后页面顶上显示「预览已断开」。
-- **标注**：加上的标注显示在页面顶上，写着「下一条消息会带上这 N 条标注」，可以改、可以删。它们按工作区存，这个工作区里下一条亲手输入的消息带走，连同位置编号、原文和截图；标注之后文件又改过的，带走时加一句「编号可能已经错位，请按原文找」。
+MCP 工具访问 `ALCOVE_WORKSPACE_DIR`，不再依赖运行时的文件系统插件。`office_read` 和 `office_preview` 标记 `annotations.readOnlyHint: true`；其余六个写工具在 `ALCOVE_READ_ONLY=1` 下直接拒绝调用。`office_preview` 连接 `ALCOVE_PLUGIN_HOST`，先发送 `host.hello {protocol:"alcove-plugin/1", token, pid}`，再调用 `file.preview {path}`。它不另起 HTTP 服务，也不在工作区外写临时预览。原先工具没有标注操作；标注全部由边车持有和同步。
+
+页面每两秒检查文件变化，原地重载；写标注期间暂停更新。标注按工作区保存，发送 `pins.sync {workspaceId, rev, items}`，图片内联为 base64；文件改变时带 `moved`。宿主拒绝同步时，页面显示原因并保留待同步内容。`onClearPins {workspaceId, items}` 只消费与回执相符的标注，保留期间新增或改写的标注。Index 退出不会关闭预览；边车停止后页面显示断开提示。未发送标注及编辑器撤销历史保存在边车内存中，边车重启后不恢复。
+
+当前 `workspace.get` 不返回插件托管工作区的运行时只读策略，因此该类工作区的页面禁写；个人工作区可编辑。边车环境 `ALCOVE_READ_ONLY=1` 也会禁用全部文件写入。MCP 的读写限制独立执行，不依赖页面状态。
 
 ## 仓库结构
 
 | 部分 | 位置 | 说明 |
 | --- | --- | --- |
-| dsh bundle | `plugin/lib/` | 工具注册（`index.js`）、路径与原子写（`files.js`）、预览页（`render.js`）；自带 zip（`zip.js`）与保真 XML（`xml.js`）、OPC 包模型（`pkg.js`）、Markdown 子集（`md.js`）、三种格式（`docx.js`、`xlsx.js`、`pptx.js`）、公式求值器（`formula.js`）、自动编号的文字（`listnum.js`）和符号字体的字符表（`symbol.js`） |
-| 给别的插件用的 Word 引擎 | `docs/engine-failure-modes.md` | `docx.js` 只吃字节，别的插件可以把它和它引用的文件拷进自己的包来读、改 Word；这一页写怎么调、可能怎么错、哪条测试拦它 |
-| 插件包 `@precinct/quire` | `plugin/package.json` | `dsh.bundle.patch` 把 bundle 装进 profile，`dsh.client` 声明 web 客户端模块 |
-| 网页编辑器 | `plugin/lib/client.js`、`plugin/lib/ui-host.js` | `dsh.client` 声明的 web 客户端模块，接管侧边栏的文档预览；Host 侧在 Connection 的 `/api/quire/open\|save\|undo\|redo\|print` 上读写文件 |
-| Alcove 里的预览 | `plugin/lib/preview-host.js`、`plugin/lib/preview/` | 本机页面服务（只读打开、按地址取图、标注、查文件变没变），和包着 `client.js` 的独立页面；`preview/` 里带 React 18.3.1 的运行文件（MIT，见 `LICENSE-react`） |
-| 端到端测试 | `e2e/` | `run.mjs` 入口，`vanilla.mjs`、`web.mjs`、`alcove.mjs`、`engine.mjs` 四组用例，`gen/` 生成测试文件，`fake-alcove/` 是代替 Alcove bridge 的假宿主，`probe/` 是 `engine` 用的探针插件，报告写在 `e2e/report/`；`shots.mjs` 拍 README 截图到 `docs/images/` |
-| 市场索引 | `market/index.json` | dsh 插件市场索引 |
+| MCP 工具 | `plugin/lib/mcp.mjs`、`tools.js`、`files.js` | stdio MCP、原有工具 schema、工作区访问与原子写 |
+| 边车 | `plugin/lib/sidecar.mjs`、`preview-host.js`、`rpc.mjs` | hello/ready、预览登记、HTTP 服务和宿主调用 |
+| 编辑器 | `plugin/lib/client.js`、`ui-host.js`、`preview/` | 三种文档编辑、保存冲突、撤销/重做、标注；内置 React 18.3.1（MIT） |
+| 文档引擎 | `plugin/lib/docx.js`、`xlsx.js`、`pptx.js` 及其依赖 | 纯字节处理；Word 扩展接口与失败模式见 `docs/engine-failure-modes.md` |
+| 提示说明 | `plugin/skills/office/SKILL.md` | 运行时读取的工具使用约定 |
+| e2e | `e2e/` | 实际 npm 包、真实 Index、假模型/宿主、无头浏览器；生成报告在 `e2e/report/` |
 
 ## 测试
 
-端到端是唯一的测试机制，只用 Node 内置模块：
+端到端是本仓库唯一的测试机制。`QUIRE_E2E_INDEX_BIN` 必须显式指定真实 Index 的 `bin.js` 或可执行文件；没有隐含的相邻仓库回退。浏览器使用本机 Chrome/Edge，可通过 `QUIRE_E2E_CHROME` 指定。
+
+本机可重复命令：
 
 ```bash
-node e2e/run.mjs
+TMPDIR=/private/tmp \
+ALCOVE_RUNTIME_MODULES=/private/tmp/alcove-proxy-deps/node_modules \
+QUIRE_E2E_INDEX_BIN=/Volumes/OpenClawSSD/Projects/precinct/precinct-index-p3/bin.js \
+/Users/a1/node-v24.17.0-darwin-arm64/bin/node e2e/run.mjs
 ```
 
-只跑一组时加 `vanilla`、`web`、`alcove` 或 `engine`。报告、生成的文件、预览页和截图写在 `e2e/report/`（`quire-e2e.md`）。
+`ALCOVE_RUNTIME_MODULES` 提供 Index 所需的 pi-ai 依赖；Quire 自身没有 npm 运行时依赖。测试只连接本机假模型，使用假密钥，不访问外部模型。工具和边车均从实际 `npm pack` 解包目录启动，MCP 配置和技能路径按包声明展开。
 
-- **vanilla**：真实 dsh（sdk 模板 + 本包），假模型在一个回合里新建、读回、编辑三种文件，改一份别的程序写的 .docx，给表格插行加图表、给文档加批注、处理别人的修订、改 SmartArt 和组合里的文字，导出预览，并验证沙箱、错误提示；生成的文件再交给不经本插件的读者核对（textutil、Quick Look、unzip，装了的话还有 python-docx / openpyxl）。
-- **web**：真实 dsh web（web 模板 + 本包），无头 Chrome 像人一样在侧边栏里编辑三种文件，每一步解开磁盘上的文件核对：
-  - 表格：输入公式（含函数补全）、加粗后撤销、排序、拖填充柄、右键加框线、筛选，插入图表（筛掉的行不画）后拖动、改类型、设数据标签和坐标轴、删除；在编辑器外改文件（模拟 Agent），确认编辑器跟着重载。
-  - 文档：打字分段、改单元格、改字体行距、查找替换、粘贴图片、写页眉加页码、改横向、批注回复并解决、插入带页码的目录并更新、粘贴 HTML 表格。
-  - 演示：改标题、拖动形状、改备注、新建幻灯片、插入并填色形状、⌘D 复制、组合、动画与切换（含强调、退出）、母版、放映翻页、弹窗被拦时的观众画面；SmartArt 节点、表格行列、组合里的文字。
-  - 标注：在三种文件上框选标注，核对截图、默认收起的标注胶囊与编辑器里的标记，展开后改写、移除卡片再发送一条消息，核对模型在同一轮收到附带的标注和截图。
-  - 大文件：2 万行公式表格（含 71 个函数核对）、长文档（导航窗格跳转与折叠）、120 页演示文稿的打开、编辑与用时。
-- **alcove**：真实 dsh（sdk 模板 + 假宿主 + 本包），假宿主提供 `alcoveHost` 并记下 Quire 请它做的事；无头 Chrome 当窗格。核对：没有 `alcoveHost` 时不起服务；登记的地址、只监听本机、令牌和来源的检查、只开工作区里的 Word 文件、只读；图按地址取；页面在宽窄两种窗格里的样子；文件变了原地换内容、写标注时不换；标注显示在顶上并由下一条消息带走；`office_preview` 请宿主开窗格；运行时退出后页面的提示。可能失败的方式列在 `e2e/alcove.mjs` 开头，逐条对应步骤。
-- **engine**：真实 dsh（sdk 模板 + 本包 + 一个带着引擎文件拷贝的探针插件），假模型让探针像别的插件那样直接调 Word 引擎：读出自动编号、符号字体、分节和书签，在一块或一格里按位置替换，整格写入，建书签，删一段范围并收拾分节，按文档的样式插表格，复制表格行，按版心插图、换图。每条断言对应 `docs/engine-failure-modes.md` 里的一种失败方式；默认输出拿上一版引擎的结果（`e2e/gen/golden/`）逐字比。
+- `vanilla`：假模型通过真实 Index 调用全部 Office 工具，核对生成文件、错误提示及宿主预览调用。
+- `web`：无头浏览器打开边车页面，保留 Word、Excel、PowerPoint 编辑、撤销、图表、批注、放映、标注与大文件检查，并核对落盘文件。
+- `alcove`：stdio 假宿主驱动边车，验证握手、预览登记、工作区隔离、只读、HTTP 来源、标注同步及消费、重启和断开提示。
+- `engine`：经真实 Index 调用携带 Word 引擎副本的 MCP 探针，核对基准输出及扩展编辑行为。失败模式编号与 `docs/engine-failure-modes.md` 对应。
 
-README 的截图用 `node e2e/shots.mjs` 重拍：示例工作区由 `e2e/gen/demo.mjs` 生成，图写到 `docs/images/`。
-
-需要 node 和 PATH 上的 dsh 0.2.x（0.2.1-rc.5 起，已在 0.2.2-rc.1 上跑通；或 `QUIRE_E2E_DSH`，可指向 bin.js 配 `QUIRE_E2E_NODE`）；web 和 alcove 还需要 Chrome 或 Edge（或 `QUIRE_E2E_CHROME`）。
+可在命令后追加组名只运行指定组。完整报告 `e2e/report/quire-e2e.md`、文档及截图由测试生成，不手工修改。提交前必须运行完整 e2e。若 `web` 保存等待超时，先记录 `uptime`，机器负载下降后重跑，不能仅凭超时认定代码缺陷。
 
 ## 许可
 

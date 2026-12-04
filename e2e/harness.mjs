@@ -1,9 +1,6 @@
-// Shared pieces of the end-to-end runs: the report, a real dsh driven over
-// its SDK protocol, a fake model, and small readers and writers for zip,
-// PNG and npm tarballs. Node built-ins only.
+// Shared reporting, subprocess and file inspection helpers. Node built-ins only.
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
-import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import zlib from 'node:zlib'
@@ -11,6 +8,9 @@ import zlib from 'node:zlib'
 export const E2E = import.meta.dirname
 export const ROOT = path.dirname(E2E)
 export const REPORT = path.join(E2E, 'report')
+
+// Sidecar addresses are bearer URLs. Report paths without their token.
+const redact = (value) => value.replace(/\/[0-9a-f]{32}(?=\/|[?"\s]|$)/g, '/<token>')
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -53,7 +53,7 @@ export class Report {
 
   get fails () { return this.sections.reduce((n, s) => n + s.fails, 0) }
 
-  write () {
+  write (filename = 'quire-e2e.md') {
     if (!this.sections.length) return
     const total = this.sections.reduce((n, s) => n + s.lines.length, 0)
     const now = new Date()
@@ -65,7 +65,7 @@ export class Report {
       b += `\n## ${s.title}\n\n| | 步骤 | 详情 |\n| --- | --- | --- |\n${s.lines.join('\n')}\n${s.appendix}`
     }
     fs.mkdirSync(REPORT, { recursive: true })
-    fs.writeFileSync(path.join(REPORT, 'quire-e2e.md'), b)
+    fs.writeFileSync(path.join(REPORT, filename), redact(b))
   }
 }
 
@@ -82,7 +82,7 @@ class Section {
     if (err) {
       mark = '❌'
       this.fails++
-      console.error(`FAIL ${name}: ${err.message}`)
+      console.error(`FAIL ${name}: ${redact(err.message)}`)
       if (detail) detail += '；'
       detail += '错误：' + err.message
     } else {
@@ -157,285 +157,19 @@ export function run (env, dir, name, args) {
   })
 }
 
-// ------------------------------------------------------------- JSON-RPC
-
-// RpcConn is a JSON-RPC 2.0 endpoint over a stream, one frame per line:
-// dsh's SDK protocol on stdio, spoken here as the client.
-class RpcConn {
-  next = 0
-  pending = new Map()
-  closed = false
-
-  constructor (readable, writable, onRequest) {
-    this.w = writable
-    let buf = ''
-    readable.setEncoding('utf8')
-    readable.on('data', (d) => {
-      buf += d
-      let i
-      while ((i = buf.indexOf('\n')) >= 0) {
-        const line = buf.slice(0, i)
-        buf = buf.slice(i + 1)
-        this.#frame(line, onRequest)
-      }
-    })
-    readable.on('close', () => this.#shut())
-    readable.on('error', () => this.#shut())
-    writable.on('error', () => {})
-  }
-
-  #frame (line, onRequest) {
-    let f
-    try { f = JSON.parse(line) } catch { return }
-    if (!f || typeof f !== 'object') return
-    if (f.id != null && f.method) {
-      let error
-      try { onRequest(f.method, f.params) } catch (err) { error = err }
-      const out = { jsonrpc: '2.0', id: f.id }
-      if (error) out.error = { code: error.code ?? -32603, message: error.message }
-      else out.result = null
-      this.#send(out)
-    } else if (f.id != null) {
-      const p = this.pending.get(String(f.id))
-      this.pending.delete(String(f.id))
-      if (!p) return
-      if (f.error) p.reject(new Error(`jsonrpc ${f.error.code}: ${f.error.message}`))
-      else p.resolve(f.result)
-    }
-  }
-
-  #send (f) {
-    if (!this.w.writable) return
-    this.w.write(JSON.stringify(f) + '\n')
-  }
-
-  #shut () {
-    if (this.closed) return
-    this.closed = true
-    for (const p of this.pending.values()) p.reject(new Error('jsonrpc: connection closed'))
-    this.pending.clear()
-  }
-
-  // call sends a request and waits for its result until deadline (ms epoch).
-  call (method, params, deadline) {
-    if (this.closed) return Promise.reject(new Error('jsonrpc: connection closed'))
-    const left = deadline - Date.now()
-    if (left <= 0) return Promise.reject(new Error('context deadline exceeded'))
-    const id = String(++this.next)
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id)
-        reject(new Error('context deadline exceeded'))
-      }, left)
-      this.pending.set(id, {
-        resolve: (v) => { clearTimeout(timer); resolve(v) },
-        reject: (e) => { clearTimeout(timer); reject(e) }
-      })
-      const f = { jsonrpc: '2.0', id: Number(id), method }
-      if (params != null) f.params = params
-      this.#send(f)
-    })
+// Quick Look cannot initialize in some macOS sandboxes. Preserve the first
+// native failure and avoid launching it repeatedly when the OS denies access.
+let blockedQuickLook
+export async function runQuickLook (cwd, args) {
+  if (blockedQuickLook) throw blockedQuickLook
+  try {
+    return await run({}, cwd, 'qlmanage', args)
+  } catch (err) {
+    if (/sandbox (initialization failed|extension)|sandbox_extension/.test(err.message)) blockedQuickLook = err
+    throw err
   }
 }
-
-// ----------------------------------------------------------------- dsh
-
-export function findDsh () {
-  return process.env.QUIRE_E2E_DSH || which('dsh')
-}
-
-export class Dsh {
-  constructor (bin, work) {
-    this.bin = bin
-    this.work = work
-    this.env = { DSH_HOME: path.join(work, 'dsh-home') }
-  }
-
-  argv (...args) {
-    if (this.bin.endsWith('.js')) return [process.env.QUIRE_E2E_NODE || 'node', this.bin, ...args]
-    return [this.bin, ...args]
-  }
-
-  run (...args) {
-    const [cmd, ...rest] = this.argv(...args)
-    return run(this.env, this.work, cmd, rest)
-  }
-
-  // install makes an sdk-template profile with the packages and returns
-  // dsh's version and the profile's dump-config.
-  async install (profile, ...tgzs) {
-    let ver = ''
-    try { ver = await this.run('--version') } catch (err) { ver = err.out ?? '' }
-    await this.run('--profile', profile, '--from-default-profile', 'sdk', '--dump-config')
-    for (const tgz of tgzs) await this.run('plugin', '--profile', profile, 'add', tgz)
-    const dump = await this.run('--profile', profile, '--dump-config')
-    return { ver: ver.trim(), dump }
-  }
-
-  // turn runs one dsh session turn in cwd with the fake model, over the SDK
-  // protocol on stdio. It returns dsh's stderr and the error, if any. A run
-  // with several turns gives each its own session.
-  async turn (profile, cwd, model, prompt, session = 'main-quire-e2e') {
-    const [cmd, ...rest] = this.argv('--profile', profile)
-    const child = spawn(cmd, rest, {
-      cwd,
-      env: { ...process.env, ...this.env, DEEPSEEK_API_KEY: 'sk-quire-e2e', DEEPSEEK_BASE_URL: model.url },
-      stdio: ['pipe', 'pipe', 'pipe']
-    })
-    let stderr = ''
-    child.stderr.on('data', (d) => { stderr += d })
-    const exited = new Promise((resolve) => child.on('close', resolve))
-    const started = await new Promise((resolve) => {
-      child.on('spawn', () => resolve(null))
-      child.on('error', resolve)
-    })
-    if (started) return { stderr: '', err: started }
-    const asked = []
-    const conn = new RpcConn(child.stdout, child.stdin, (method) => {
-      asked.push(method)
-      throw Object.assign(new Error(`the e2e client has no ${method}`), { code: -32601 })
-    })
-    const deadline = Date.now() + 4 * 60 * 1000
-    const err = await attempt(async () => {
-      await conn.call('initialize', { cwd, provider: 'deepseek-official', model: 'deepseek-flash' }, deadline)
-      await conn.call('session/prompt', { sessionId: session, contentBlocks: [{ type: 'text', text: prompt }] }, deadline)
-      await conn.call('session/wait', { sessionId: session }, deadline)
-    })
-    await conn.call('shutdown', null, Date.now() + 5000).catch(() => {})
-    const timer = setTimeout(() => child.kill('SIGKILL'), 8000)
-    await exited
-    clearTimeout(timer)
-    if (asked.length) stderr += '\n[e2e] dsh asked the client: ' + asked.join(', ')
-    return { stderr, err }
-  }
-
-  // start runs dsh on its SDK protocol in cwd and keeps it running, as
-  // Alcove keeps a workspace's runtime: prompt sends one message to a
-  // Session and waits for its turn; stop shuts dsh down.
-  async start (profile, cwd, model, cleanup, env = {}) {
-    const [cmd, ...rest] = this.argv('--profile', profile)
-    const child = spawn(cmd, rest, {
-      cwd,
-      env: { ...process.env, ...this.env, DEEPSEEK_API_KEY: 'sk-quire-e2e', DEEPSEEK_BASE_URL: model.url, ...env },
-      stdio: ['pipe', 'pipe', 'pipe']
-    })
-    let stderr = ''
-    child.stderr.on('data', (d) => { stderr += d })
-    const exited = new Promise((resolve) => child.on('close', resolve))
-    const failed = await new Promise((resolve) => {
-      child.on('spawn', () => resolve(null))
-      child.on('error', resolve)
-    })
-    if (failed) throw failed
-    const conn = new RpcConn(child.stdout, child.stdin, (method) => {
-      throw Object.assign(new Error(`the e2e client has no ${method}`), { code: -32601 })
-    })
-    let stopped = false
-    const stop = async () => {
-      if (stopped) return
-      stopped = true
-      await conn.call('shutdown', null, Date.now() + 5000).catch(() => {})
-      const timer = setTimeout(() => child.kill('SIGKILL'), 8000)
-      await exited
-      clearTimeout(timer)
-    }
-    cleanup.add(stop)
-    try {
-      await conn.call('initialize', { cwd, provider: 'deepseek-official', model: 'deepseek-flash' }, Date.now() + 2 * 60 * 1000)
-    } catch (err) {
-      await stop()
-      throw new Error(`${err.message}\n${tail(stderr, 20)}`)
-    }
-    return {
-      pid: child.pid,
-      stderr: () => stderr,
-      stop,
-      async prompt (sessionId, text) {
-        const deadline = Date.now() + 4 * 60 * 1000
-        await conn.call('session/prompt', { sessionId, contentBlocks: [{ type: 'text', text }] }, deadline)
-        await conn.call('session/wait', { sessionId }, deadline)
-      }
-    }
-  }
-}
-
-// ----------------------------------------------------------- fake model
-
-const contentText = (v) => typeof v === 'string' ? v : Array.isArray(v) ? v.map((b) => b?.text ?? '').join('\n') : ''
-
-// startModel serves the Anthropic Messages API dsh's DeepSeek adapter
-// uses: it calls the scripted tools in order, one per request, then answers
-// with text (reply). It records each tool_result it receives, the tools it was
-// offered, the system prompt, and the text and images of the latest request.
-export async function startModel (cleanup, script = [], reply = 'done') {
-  const m = { url: '', script, reply, results: [], tools: [], system: '', prompt: '', images: 0 }
-  const server = http.createServer((req, res) => {
-    let body = ''
-    req.setEncoding('utf8')
-    req.on('data', (d) => { body += d })
-    req.on('end', () => serve(m, req, res, body))
-  })
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
-  m.url = `http://127.0.0.1:${server.address().port}`
-  cleanup.add(() => new Promise((resolve) => { server.closeAllConnections(); server.close(resolve) }))
-  return m
-}
-
-function serve (m, req, res, body) {
-  const url = new URL(req.url, 'http://x')
-  if (url.pathname.includes('/files')) {
-    // No Files API here: images go inline in the request.
-    res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
-    res.end('404 page not found\n')
-    return
-  }
-  if (!url.pathname.endsWith('/messages')) {
-    res.writeHead(200, { 'content-type': 'application/json' })
-    res.end('{"data":[]}')
-    return
-  }
-  let r = {}
-  try { r = JSON.parse(body) ?? {} } catch {}
-  const results = []
-  const texts = []
-  let images = 0
-  for (const msg of r.messages ?? []) {
-    texts.push(contentText(msg?.content))
-    if (!Array.isArray(msg?.content)) continue
-    for (const b of msg.content) {
-      if (b?.type === 'image') images++
-      if (b?.type === 'tool_result') results.push({ text: contentText(b.content), isError: !!b.is_error })
-    }
-  }
-  m.results = results
-  m.tools = (r.tools ?? []).map((t) => t?.name)
-  m.system = contentText(r.system)
-  m.prompt = texts.join('\n')
-  m.images = images
-
-  res.writeHead(200, { 'content-type': 'text/event-stream' })
-  const ev = (name, data) => res.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`)
-  const nano = () => process.hrtime.bigint().toString()
-  ev('message_start', {
-    type: 'message_start',
-    message: { id: `msg_${nano()}`, type: 'message', role: 'assistant', model: r.model ?? '', content: [], stop_reason: null, usage: { input_tokens: 10, output_tokens: 0 } }
-  })
-  let stop = 'end_turn'
-  const n = results.length
-  if (n < m.script.length) {
-    const call = m.script[n]
-    ev('content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: `toolu_${n}_${nano()}`, name: call.name, input: {} } })
-    ev('content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify(call.input) } })
-    stop = 'tool_use'
-  } else {
-    ev('content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } })
-    ev('content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: m.reply } })
-  }
-  ev('content_block_stop', { type: 'content_block_stop', index: 0 })
-  ev('message_delta', { type: 'message_delta', delta: { stop_reason: stop }, usage: { output_tokens: 5 } })
-  ev('message_stop', { type: 'message_stop' })
-  res.end()
-}
+export const quickLookBlocked = () => blockedQuickLook
 
 // quireTools is the tools the model was offered that quire registers.
 export const quireTools = (tools) => tools.filter((n) => /^(office|docx|xlsx|pptx)_/.test(n))
@@ -617,53 +351,4 @@ export function png (w, h, paint) {
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
     chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(rows)), chunk('IEND', Buffer.alloc(0))
   ])
-}
-
-// packPlugin packs ../plugin as npm would publish it (package/…), without
-// local tarballs, and returns the .tgz path.
-export function packPlugin (work) {
-  return packDir(path.join(ROOT, 'plugin'), path.join(work, 'plugin.tgz'))
-}
-
-// packDir packs a package folder into the .tgz at out.
-export function packDir (dir, out) {
-  const blocks = []
-  const walk = (rel) => {
-    for (const d of fs.readdirSync(path.join(dir, rel), { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : 1)) {
-      const r = rel ? `${rel}/${d.name}` : d.name
-      if (d.isDirectory()) walk(r)
-      else if (d.isFile() && !r.endsWith('.tgz')) blocks.push(tarEntry('package/' + r, fs.readFileSync(path.join(dir, r))))
-    }
-  }
-  walk('')
-  blocks.push(Buffer.alloc(1024))
-  fs.writeFileSync(out, zlib.gzipSync(Buffer.concat(blocks)))
-  return out
-}
-
-function tarEntry (name, data) {
-  const h = Buffer.alloc(512)
-  const put = (s, at, len) => h.write(s, at, len, 'utf8')
-  const oct = (n, len) => n.toString(8).padStart(len - 1, '0') + '\0'
-  let prefix = ''
-  if (Buffer.byteLength(name) > 100) {
-    const i = name.lastIndexOf('/', 155)
-    prefix = name.slice(0, i)
-    name = name.slice(i + 1)
-  }
-  put(name, 0, 100)
-  put(oct(0o644, 8), 100, 8)
-  put(oct(0, 8), 108, 8)
-  put(oct(0, 8), 116, 8)
-  put(oct(data.length, 12), 124, 12)
-  put(oct(499162500, 12), 136, 12)
-  put('        ', 148, 8)
-  put('0', 156, 1)
-  put('ustar\u000000', 257, 8)
-  put(prefix, 345, 155)
-  let sum = 0
-  for (const b of h) sum += b
-  put(sum.toString(8).padStart(6, '0') + '\0 ', 148, 8)
-  const pad = Buffer.alloc((512 - data.length % 512) % 512)
-  return Buffer.concat([h, data, pad])
 }

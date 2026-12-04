@@ -1,12 +1,8 @@
-// Host half of the editor in dsh web: two authenticated routes on the
-// Connection's /api channel. open returns a document as the editor sees
-// it; save applies the person's edits, refusing when the file changed
-// since it was opened (the Agent may have edited it meanwhile), and
-// writes atomically. Only owner Peers reach these routes; files open
-// read-only outside the Session's workspace.
+// Sidecar editor routes: workspace-scoped access, optimistic saves and undo history.
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
+import { confined, real } from './files.js'
 import { kindOf, renderPage } from './render.js'
 import { docxUiModel, editDocxUi, createDocx } from './docx.js'
 import { xlsxUiModel, editXlsxUi, createXlsx } from './xlsx.js'
@@ -18,21 +14,8 @@ const MAX_IMAGE = 20 * 1024 * 1024
 const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } })
 const versionOf = (buf) => crypto.createHash('sha256').update(buf).digest('hex').slice(0, 24)
 
-function real (p) {
-  let head = path.resolve(p)
-  const rest = []
-  for (;;) {
-    try { return path.join(fs.realpathSync.native(head), ...rest) } catch {
-      const up = path.dirname(head)
-      if (up === head) return path.resolve(p)
-      rest.unshift(path.basename(head))
-      head = up
-    }
-  }
-}
-
-function modelOf (kind, buf) {
-  if (kind === 'docx') return docxUiModel(buf)
+function modelOf (kind, buf, opts) {
+  if (kind === 'docx') return docxUiModel(buf, opts)
   if (kind === 'xlsx') return xlsxUiModel(buf)
   return pptxUiModel(buf)
 }
@@ -71,7 +54,10 @@ async function blank (kind) {
   return (await createPptx([{ layout: 'title', title: '', subtitle: '' }], {}, {})).buffer
 }
 
-export function registerUiRoutes (ctx, pins) {
+export function createUiRoutes ({ workspace, pins, logger, docxOptions }) {
+  const model = (f, buf) => modelOf(f.kind, buf, f.kind === 'docx' ? docxOptions?.(f, versionOf(buf)) : undefined)
+  const routes = new Map()
+  const register = (def) => routes.set(def.path, def.fetch)
   const queues = new Map()
   // Undo and redo restore whole files the editor wrote, and only while
   // the file is still exactly what the editor left.
@@ -92,29 +78,19 @@ export function registerUiRoutes (ctx, pins) {
     }
   }
 
-  async function sessionHeader (sessionId) {
-    let header = ctx.get('sessions')?.get?.(sessionId)?.header
-    if (!header) header = (await ctx.get('sessionPersistence')?.stat?.(sessionId).catch(() => undefined))?.header
-    if (!header) throw new Failure(404, 'no-session', '找不到这个会话')
-    return header
-  }
-
   async function locate (body) {
-    const sessionId = body?.sessionId
-    const rel = body?.path
-    if (typeof sessionId !== 'string' || !sessionId || typeof rel !== 'string' || !rel) throw new Failure(400, 'bad-request', 'sessionId and path are required')
-    const header = await sessionHeader(sessionId)
-    const root = header.cwd ?? ctx.get('sandboxPolicy')?.workspaceRoot
-    if (!root) throw new Failure(400, 'no-workspace', '这个会话没有工作区')
-    const abs = path.isAbsolute(rel) ? path.resolve(rel) : path.resolve(root, rel)
+    const id = body?.workspaceId ?? body?.sessionId
+    if (typeof id !== 'string' || !id) throw new Failure(400, 'bad-request', 'workspaceId is required')
+    const ws = await workspace(id)
+    const root = ws.dir
+    let abs
+    try { abs = confined(root, body?.path) } catch (err) { throw new Failure(403, 'outside', err.message) }
     const kind = kindOf(abs)
     if (!kind) throw new Failure(415, 'not-office', 'Quire 只编辑 .docx、.xlsx 和 .pptx')
-    const inside = !path.relative(real(root), real(abs)).startsWith('..') && !path.isAbsolute(path.relative(real(root), real(abs)))
-    const lock = path.join(path.dirname(abs), '~$' + path.basename(abs).slice(2))
     let why
-    if (!inside) why = '文件在工作区之外，只能查看'
-    else if (fs.existsSync(lock) || fs.existsSync(path.join(path.dirname(abs), '~$' + path.basename(abs)))) why = '文件正在 Office/WPS 中打开，关掉后才能在这里编辑'
-    return { abs, root, kind, writable: !why, why }
+    if (ws.readOnly) why = '工作区只读，不能在这里编辑'
+    else if (fs.existsSync(path.join(path.dirname(abs), '~$' + path.basename(abs).slice(2))) || fs.existsSync(path.join(path.dirname(abs), '~$' + path.basename(abs)))) why = '文件正在 Office/WPS 中打开，关掉后才能在这里编辑'
+    return { id, abs, root, kind, writable: !why, why }
   }
 
   function readFile (abs) {
@@ -125,12 +101,14 @@ export function registerUiRoutes (ctx, pins) {
     return fs.readFileSync(abs)
   }
 
-  function writeFile (abs, buf) {
+  function writeFile (root, abs, buf) {
+    confined(root, abs)
     const dir = path.dirname(abs)
     const tmp = path.join(dir, `.~quire-${crypto.randomBytes(6).toString('hex')}.tmp`)
     try {
-      fs.writeFileSync(tmp, buf)
+      fs.writeFileSync(tmp, buf, { flag: 'wx' })
       try { fs.chmodSync(tmp, fs.statSync(abs).mode & 0o7777) } catch {}
+      confined(root, abs)
       fs.renameSync(tmp, abs)
     } catch (err) {
       try { fs.rmSync(tmp, { force: true }) } catch {}
@@ -149,7 +127,7 @@ export function registerUiRoutes (ctx, pins) {
         return data
       }
       if (/^(https?|data):/i.test(src)) throw new Error('只能插入 PNG、JPEG、GIF 图片')
-      const abs = path.resolve(root, src.replace(/^file:\/\//, ''))
+      const abs = confined(root, src.replace(/^file:\/\//, ''))
       const st = fs.statSync(abs)
       if (st.size > MAX_IMAGE) throw new Error('图片超过 20 MB')
       return fs.readFileSync(abs)
@@ -162,12 +140,12 @@ export function registerUiRoutes (ctx, pins) {
       return json(200, await fn(body))
     } catch (err) {
       if (err instanceof Failure) return json(err.status, { error: { code: err.code, message: err.message }, ...(err.extra ?? {}) })
-      ctx.logger?.warn?.(`quire ui: ${err.stack ?? err}`)
+      logger?.warn?.(`quire ui: ${err.stack ?? err}`)
       return json(422, { error: { code: 'edit-failed', message: err.message } })
     }
   }
 
-  ctx.effect(() => ctx.connection.fetch.register({
+  register({
     path: '/api/quire/open',
     methods: ['POST'],
     requestBody: 'buffered',
@@ -175,11 +153,11 @@ export function registerUiRoutes (ctx, pins) {
       const f = await locate(body)
       const buf = readFile(f.abs)
       const h = history.get(f.abs)
-      return { kind: f.kind, version: versionOf(buf), writable: f.writable, why: f.why, model: modelOf(f.kind, buf), ...historyOut(h) }
+      return { kind: f.kind, version: versionOf(buf), writable: f.writable, why: f.why, model: model(f, buf), ...historyOut(h) }
     })
-  }), 'quire: open route')
+  })
 
-  ctx.effect(() => ctx.connection.fetch.register({
+  register({
     path: '/api/quire/save',
     methods: ['POST'],
     requestBody: 'buffered',
@@ -192,7 +170,7 @@ export function registerUiRoutes (ctx, pins) {
         const version = versionOf(buf)
         if (body.version !== version) {
           const err = new Failure(409, 'conflict', '文件已被其他人或 Agent 修改')
-          err.extra = { version, model: modelOf(f.kind, buf) }
+          err.extra = { version, model: model(f, buf) }
           throw err
         }
         // The editor groups ops by the action that made them; each action is
@@ -212,27 +190,28 @@ export function registerUiRoutes (ctx, pins) {
           steps.push({ before: cur, after: res.buffer, label: labelOf(ops) })
           cur = res.buffer
         }
-        writeFile(f.abs, cur)
+        writeFile(f.root, f.abs, cur)
         const h = historyOf(f.abs)
         h.undo.push(...steps)
         if (h.undo.length > HISTORY) h.undo.splice(0, h.undo.length - HISTORY)
         h.redo = []
-        return { version: versionOf(cur), summary: res.summary, model: modelOf(f.kind, cur), ...historyOut(h) }
+        return { version: versionOf(cur), summary: res.summary, model: model(f, cur), ...historyOut(h) }
       })
     })
-  }), 'quire: save route')
+  })
 
   // print returns the file as a self-contained page, for printing or
   // saving as PDF in the browser.
-  ctx.effect(() => ctx.connection.fetch.register({
+  register({
     path: '/api/quire/print',
     methods: ['POST'],
     requestBody: 'buffered',
     fetch: handle(async (body) => {
       const f = await locate(body)
+      if (!f.writable) throw new Failure(403, 'read-only', f.why)
       return { html: renderPage(f.abs, readFile(f.abs)).html }
     })
-  }), 'quire: print route')
+  })
 
   // name checks a file name the person typed for a new file or a copy.
   const nameFor = (raw, kind) => {
@@ -244,7 +223,7 @@ export function registerUiRoutes (ctx, pins) {
 
   // new makes a blank document beside the open one; copy saves the open
   // document under another name. Neither overwrites a file.
-  ctx.effect(() => ctx.connection.fetch.register({
+  register({
     path: '/api/quire/new',
     methods: ['POST'],
     requestBody: 'buffered',
@@ -255,45 +234,47 @@ export function registerUiRoutes (ctx, pins) {
       if (!f.writable) throw new Failure(403, 'read-only', f.why)
       const abs = path.join(path.dirname(f.abs), nameFor(body.name, kind))
       if (fs.existsSync(abs)) throw new Failure(409, 'exists', '已有同名文件，请换个名字')
-      writeFile(abs, await blank(kind))
+      writeFile(f.root, abs, await blank(kind))
       return { path: relOf(f.root, abs) }
     })
-  }), 'quire: new route')
+  })
 
-  ctx.effect(() => ctx.connection.fetch.register({
+  register({
     path: '/api/quire/copy',
     methods: ['POST'],
     requestBody: 'buffered',
     fetch: handle(async (body) => {
       const f = await locate(body)
-      const inside = !relOf(f.root, path.dirname(f.abs)).startsWith('..')
-      if (!inside) throw new Failure(403, 'read-only', '文件在工作区之外，不能在旁边另存')
+      if (!f.writable) throw new Failure(403, 'read-only', f.why)
       const abs = path.join(path.dirname(f.abs), nameFor(body.name, f.kind))
       if (fs.existsSync(abs)) throw new Failure(409, 'exists', '已有同名文件，请换个名字')
-      writeFile(abs, readFile(f.abs))
+      writeFile(f.root, abs, readFile(f.abs))
       return { path: relOf(f.root, abs) }
     })
-  }), 'quire: copy route')
+  })
 
   // Annotations waiting for the next message (lib/pins.js).
-  ctx.effect(() => ctx.connection.fetch.register({
+  register({
     path: '/api/quire/pins',
     methods: ['POST'],
     requestBody: 'buffered',
     fetch: handle(async (body) => {
-      const sid = body?.sessionId
+      const sid = body?.workspaceId ?? body?.sessionId
       if (typeof sid !== 'string' || !sid) throw new Failure(400, 'bad-request', 'sessionId is required')
-      await sessionHeader(sid)
-      if (body.op === 'add') return pins.add(sid, body.pin)
+      await workspace(sid)
+      if (body.op === 'add') {
+        const f = await locate({ ...body, path: body.pin?.path })
+        return pins.add(sid, { ...body.pin, version: /^[a-f0-9]{24}$/.test(body.pin?.version ?? '') ? body.pin.version : versionOf(readFile(f.abs)) })
+      }
       if (body.op === 'edit') return pins.edit(sid, String(body.id ?? ''), body.note)
       if (body.op === 'remove') return pins.remove(sid, { id: typeof body.id === 'string' ? body.id : '', path: typeof body.path === 'string' ? body.path : '' })
       if (body.op === 'clear') return pins.clear(sid)
       return pins.list(sid)
     })
-  }), 'quire: pins route')
+  })
 
   for (const dir of ['undo', 'redo']) {
-    ctx.effect(() => ctx.connection.fetch.register({
+    register({
       path: `/api/quire/${dir}`,
       methods: ['POST'],
       requestBody: 'buffered',
@@ -317,11 +298,12 @@ export function registerUiRoutes (ctx, pins) {
           const moved = from.splice(from.length - count, count).reverse()
           const last = moved[moved.length - 1]
           const next = dir === 'undo' ? last.before : last.after
-          writeFile(f.abs, next)
+          writeFile(f.root, f.abs, next)
           to.push(...moved)
-          return { version: versionOf(next), model: modelOf(f.kind, next), ...historyOut(h) }
+          return { version: versionOf(next), model: model(f, next), ...historyOut(h) }
         })
       })
-    }), `quire: ${dir} route`)
+    })
   }
+  return routes
 }

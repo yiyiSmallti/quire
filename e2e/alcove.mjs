@@ -1,98 +1,6 @@
-// The preview in Alcove: real dsh with the plugin package and a stand-in for
-// Alcove's bridge (fake-alcove, a dsh plugin that provides the alcoveHost
-// service and writes down what quire asks of it). quire then serves its
-// editor, read-only, on 127.0.0.1; a headless Chrome is the pane.
-//
-// What can go wrong, each with the step that would catch it:
-//
-// The service
-//
-//   Q1  without alcoveHost quire still listens on a port
-//       → "没有 alcoveHost：不起服务"
-//   Q2  with alcoveHost it does not register .docx, or the address it
-//       registers does not open
-//       → "拿到 alcoveHost：登记 .docx" and every later step
-//   Q3  it listens beyond 127.0.0.1
-//       → "只监听 127.0.0.1"
-//   Q4  the token is not 128 random bits, or is the same on the next start
-//       → "登记的地址带 32 位十六进制令牌" and "重启后令牌和端口都换了"
-//   Q5  a route answers without the token, or with a wrong one
-//       → "令牌不对：每个接口都不认"
-//   Q6  another web page can use the service with the right token: a request
-//       from another origin, under another host name (DNS rebinding), or a
-//       cross-site subresource or frame
-//       → "来源不对：不放行"
-//   Q7  it opens files outside the workspace (.., absolute, a link out), or
-//       files that are not Word documents
-//       → "只开工作区里的 Word 文件"
-//   Q8  the preview can change the file (save, undo, new, copy answer)
-//       → "只读：改文件的接口都不给"
-//
-// Pictures by address
-//
-//   Q10 pictures still ride inline in the document data
-//       → "图按地址给"
-//   Q11 a picture's address gives no picture, another one, or the wrong type
-//       → same step: each address returns the bytes of a picture in the file
-//   Q12 the address does not follow the content: an unrelated edit renames
-//       every picture, and the browser's cache is useless
-//       → "改了文字：图的地址不变"
-//   Q13 pictures the document no longer has stay in memory for good
-//       → "删掉一张图：它的地址失效，留下的还在"
-//   Q14 in dsh web pictures became addresses too (there is no route for
-//       them there, so they would all break)
-//       → web suite, "文档：粘贴一张图片…": the pictures are data: and drawn
-//
-// The page
-//
-//   Q15 the page does not come up (React missing, client.js not found, the
-//       content policy blocks the editor)
-//       → "页面在窄窗格里打开"
-//   Q16 the text can be edited
-//       → same step, and "只读" above
-//   Q17 the notice or the "用 Word 打开" button is missing, or the button
-//       does not reach the host
-//       → "顶上的提示和「用 Word 打开」"
-//   Q18 in a narrow pane the navigation and comment panes open and squeeze
-//       the paper away; print and export still show
-//       → "页面在窄窗格里打开"
-//   Q19 the page does not follow the file, or follows it by reloading
-//       → "文件变了：原地换内容"
-//   Q20 the content is swapped while an annotation is being written
-//       → "标注框开着时不换内容"
-//   Q21 an annotation does not show at the top of the page, cannot be
-//       removed, or the count is wrong
-//       → "标注显示在页面顶上" and "删掉一条标注"
-//   Q24 the page says nothing when its server is gone
-//       → "运行时退出：页面显示预览已断开"
-//
-// Annotations to the agent
-//
-//   Q22 the next typed message does not carry them, in whichever session of
-//       the workspace it is sent, or their pictures are lost
-//       → "下一条亲手输入的消息带走标注"
-//   Q23 an annotation made before the file changed goes out without the
-//       warning that its numbers may have moved, or one made after gets it
-//       → same step
-//
-// office_preview
-//
-//   Q26 in Alcove it still writes an HTML file, or its result carries the
-//       page's address (the token would enter the conversation)
-//       → "office_preview：请宿主开窗格"
-//   Q27 the host refuses (the user holds the pane) and the tool fails
-//       → "宿主不让开：只在返回里说明"
-//   Q28 outside Alcove its behaviour changed
-//       → "没有 alcoveHost：office_preview 照旧写 HTML", and the vanilla suite
-//   Q29 Excel and PowerPoint files, which the pane does not preview yet,
-//       stop getting their HTML preview in Alcove
-//       → "office_preview：表格照旧写 HTML"
-//
-// The package
-//
-//   Q30 package.json lacks the alcove field Alcove installs by, or the
-//       page's files are not among those published
-//       → "package.json：alcove 字段与随包文件"
+// Alcove's wire contracts exercised by the packed Quire sidecar and MCP server.
+// Boundary checks here cover both host channels, workspace isolation, restart,
+// and the read-only browser; web.mjs exercises the writable browser.
 import { spawnSync } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -100,11 +8,16 @@ import http from 'node:http'
 import path from 'node:path'
 import { Chrome, Page, chromePath } from './chrome.mjs'
 import {
-  Cleanup, Dsh, E2E, ROOT, attempt, chart, check, clip, findDsh, packDir, packPlugin, run, shortTemp, sleep, startModel, unzip, which
+  Cleanup, E2E, attempt, chart, check, clip, quireTools, run, shortTemp, sleep, unzip, which
 } from './harness.mjs'
+
+import { mcpConfig, pack, startIndex, startModel, startProcess, turn } from './index-runtime.mjs'
+import { fakeHost, isImage, sendPins, templatePattern, workspace } from './host.mjs'
 
 const DOC = '标书/投标文件-审阅稿 +1.docx'
 const NOTICE = '示意分页，页眉页脚按最后一节显示，表格里的图不显示，页码以 Word 为准'
+const DECK = '流程.pptx'
+const SHEET = '报价.xlsx'
 const MOVED = '编号可能已经错位，请按原文找'
 
 const call = (name, input) => ({ name, input })
@@ -128,24 +41,10 @@ function request (port, method, pathname, { headers = {}, body } = {}) {
         resolve({ status: res.statusCode, headers: res.headers, bytes, json })
       })
     })
+    req.setTimeout(8000, () => req.destroy(new Error('Preview HTTP request timed out')))
     req.on('error', reject)
     req.end(data)
   })
-}
-
-// hostLog reads what quire asked of the stand-in host.
-function hostLog (file) {
-  try {
-    return fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
-  } catch { return [] }
-}
-
-async function waitLog (file, pick, limit = 20000) {
-  for (const end = Date.now() + limit; Date.now() < end; await sleep(100)) {
-    const hit = hostLog(file).filter(pick).pop()
-    if (hit) return hit
-  }
-  throw new Error(`宿主 ${limit / 1000} 秒内没有收到预期的调用；收到的是 ${JSON.stringify(hostLog(file).map((l) => l.method))}`)
 }
 
 // listeners lists the TCP sockets a process listens on, as lsof names them.
@@ -180,88 +79,64 @@ export async function alcove (rep) {
 }
 
 async function suite (s, cleanup) {
-  const dshBin = findDsh()
   const chromeBin = chromePath()
-  if (!dshBin || !chromeBin) {
-    s.step('找到 dsh 和 Chrome', new Error(`缺少 dsh=${JSON.stringify(dshBin)} chrome=${JSON.stringify(chromeBin)}`))
-    return
-  }
-  const lib = path.join(ROOT, 'plugin', 'lib')
   const work = shortTemp(cleanup)
   const ws = path.join(work, 'ws')
-  const docFile = path.join(ws, DOC)
-  const log = path.join(work, 'host.jsonl')
-  fs.mkdirSync(path.dirname(docFile), { recursive: true })
-  const d = new Dsh(dshBin, work)
+  const roDir = path.join(work, 'readonly')
+  const docFile = path.join(roDir, DOC)
+  const main = workspace('personal +1', ws)
+  const ro = workspace('read-only +2', roDir, '@fixture/owner')
   const model = await startModel(cleanup)
-  const gen = (...args) => run({}, work, process.execPath, [path.join(E2E, 'gen', 'bid.mjs'), lib, ...args])
-
-  let ver = ''
-  let detail = ''
-  let err = await attempt(async () => {
-    chart(path.join(ws, 'a.png'))
-    chart(path.join(ws, 'b.png'), [[40, [0x2e, 0x7d, 0x32]], [150, [0x2e, 0x7d, 0x32]], [90, [0xc6, 0x28, 0x28]]])
-    await gen('make', ws, DOC)
-    fs.copyFileSync(docFile, path.join(work, 'outside.docx'))
-    fs.symlinkSync(path.join(work, 'outside.docx'), path.join(ws, 'link.docx'))
-    const quire = packPlugin(work)
-    const host = packDir(path.join(E2E, 'fake-alcove'), path.join(work, 'fake-alcove.tgz'))
-    ver = (await d.install('quire-plain', quire)).ver
-    // As Alcove assembles a profile: the bridge first, then the plugins.
-    const got = await d.install('quire-alcove', host, quire)
-    if (!got.dump.includes('id: quire') || !got.dump.includes('id: quire-e2e-alcove')) throw new Error('quire or the stand-in host is missing from dump-config')
-  })
-  if (!s.step('准备：一份带两张图和一条批注的审阅稿；两个 profile，一个只有 quire，一个另装了代替 Alcove bridge 的假宿主', err, 'dsh ' + ver)) return
-
-  // ---- Without alcoveHost (Q1, Q28).
-  let plain
-  err = await attempt(async () => {
-    plain = await d.start('quire-plain', ws, model, cleanup)
-    model.script = [call('office_preview', { file_path: DOC })]
-    await plain.prompt('main-plain', '预览一下')
-    const got = model.results[0]
-    if (!got || got.isError || !got.text.includes('Wrote the preview')) throw new Error(`office_preview 返回 ${JSON.stringify(got)}`)
-  })
-  s.step('没有 alcoveHost：office_preview 照旧写 HTML（Q28）', err)
-  const heard = plain ? listeners(plain.pid) : undefined
-  if (heard === undefined) s.step('没有 alcoveHost：不起服务（Q1）', new Error('这台机器没有 lsof，没法看进程监听了哪些端口'))
-  else s.step('没有 alcoveHost：不起服务，dsh 进程没有监听任何端口（Q1）', check(heard.length === 0, `监听着 ${heard.join(' ')}`))
-  await plain?.stop()
-
-  // ---- With alcoveHost: the registration (Q2, Q3, Q4).
+  let pkg
+  let host
   let al
-  let reg
-  let port = 0
-  let token = ''
-  err = await attempt(async () => {
-    al = await d.start('quire-alcove', ws, model, cleanup, { QUIRE_E2E_HOST_LOG: log })
-    reg = await waitLog(log, (l) => l.method === 'registerPreview')
-    const m = /^http:\/\/127\.0\.0\.1:(\d+)\/([0-9a-f]{32})\/\?file=\{path\}$/.exec(reg.args?.url ?? '')
-    if (!m || JSON.stringify(reg.args.extensions) !== '[".docx"]') throw new Error(`登记的是 ${JSON.stringify(reg.args)}`)
-    port = +m[1]
-    token = m[2]
+  let gen
+  let err = await attempt(async () => {
+    pkg = await pack(work)
+    gen = (...args) => run({}, work, process.execPath, [path.join(E2E, 'gen', 'bid.mjs'), pkg.lib, ...args])
+    fs.mkdirSync(path.dirname(docFile), { recursive: true })
+    chart(path.join(roDir, 'a.png'))
+    chart(path.join(roDir, 'b.png'), [[40, [0x2e, 0x7d, 0x32]], [150, [0x2e, 0x7d, 0x32]], [90, [0xc6, 0x28, 0x28]]])
+    await gen('make', roDir, DOC)
+    fs.cpSync(roDir, ws, { recursive: true })
+    await gen('replace', path.join(ws, DOC), '初稿', '个人工作区')
+    await gen('sheet', path.join(ws, SHEET))
+    await run({}, work, process.execPath, [path.join(E2E, 'gen', 'smartart.mjs'), pkg.lib, path.join(ws, DECK)])
+    fs.copyFileSync(docFile, path.join(work, 'outside.docx'))
+    fs.copyFileSync(path.join(roDir, 'a.png'), path.join(work, 'outside.png'))
+    fs.symlinkSync(path.join(work, 'outside.docx'), path.join(roDir, 'link.docx'))
+    fs.symlinkSync(path.join(work, 'outside.docx'), path.join(ws, 'link.docx'))
+    fs.symlinkSync(path.join(work, 'outside.png'), path.join(ws, 'link.png'))
+    fs.symlinkSync(roDir, path.join(ws, 'other-workspace'))
+    host = await fakeHost(work, cleanup, main, ro)
+    al = await host.startSidecar(pkg)
   })
-  if (!s.step('拿到 alcoveHost：登记 .docx，地址是 http://127.0.0.1:端口/<32 位十六进制令牌>/?file={path}（Q2、Q4）', err)) return
+  if (!s.step('边车 hello/ready 后登记 Word、Excel 和 PowerPoint，登记地址含文件和工作区参数（Q2、Q4）', err)) return
+  const [, rawPort, token] = templatePattern.exec(host.registration.url)
+  const port = +rawPort
   const on = listeners(al.pid)
   if (on === undefined) s.step('只监听 127.0.0.1（Q3）', new Error('这台机器没有 lsof'))
-  else s.step('只监听 127.0.0.1（Q3）', check(on.length === 1 && on[0] === `127.0.0.1:${port}`, `监听着 ${on.join(' ')}`), on.join(' '))
+  else s.step('只监听 127.0.0.1（Q3）', check(on.length === 1 && on[0] === `127.0.0.1:${port}`, `监听着 ${on.join(' ')}`))
 
   const origin = `http://127.0.0.1:${port}`
   const base = `/${token}/`
   const same = { origin }
-  const open = (file, headers = same) => request(port, 'POST', base + 'api/quire/open', { headers, body: { sessionId: 'x', path: file } })
-  const pageURL = `${origin}${base}?file=${encodeURIComponent(DOC)}`
+  const api = (name, body, headers = same) => request(port, 'POST', base + 'api/quire/' + name, { headers, body })
+  const open = (file, headers = same) => api('open', { workspaceId: ro.id, path: file }, headers)
+  const pageURL = host.url(DOC, ro.id)
+
+  await mcpChecks(s, work, cleanup, pkg, host, main, ro, model)
 
   // ---- The token (Q5).
   err = await attempt(async () => {
     const bad = token.replace(/.$/, (c) => c === '0' ? '1' : '0')
     const cases = [
-      ['GET', `/${bad}/`], ['GET', `/${bad}/client.js`], ['POST', `/${bad}/api/quire/open`], ['GET', `/${bad}/api/quire/image?k=0`],
+      ['GET', `/${bad}/`], ['GET', `/${bad}/client.js`], ...['open', 'save', 'undo', 'redo', 'new', 'copy', 'print'].map((name) => ['POST', `/${bad}/api/quire/${name}`]), ['GET', `/${bad}/api/quire/image?k=0`],
       ['POST', `/${bad}/api/quire/pins`], ['POST', `/${bad}/api/quire/stat`], ['POST', `/${bad}/api/quire/external`],
       ['GET', '/'], ['GET', '/client.js'], ['POST', '/api/quire/open'], ['GET', `/${token}`], ['GET', `/${token.slice(0, 16)}/`]
     ]
     for (const [method, p] of cases) {
-      const r = await request(port, method, p, { headers: same, body: method === 'POST' ? { sessionId: 'x', path: DOC } : undefined })
+      const r = await request(port, method, p, { headers: same, body: method === 'POST' ? { workspaceId: ro.id, path: DOC } : undefined })
       if (r.status !== 404 || r.bytes.length > 0) throw new Error(`${method} ${p.replace(bad, '<错令牌>').replace(token, '<令牌>')} 答了 ${r.status}，${r.bytes.length} 字节`)
     }
   })
@@ -297,13 +172,27 @@ async function suite (s, cleanup) {
 
   // ---- Which files (Q7).
   err = await attempt(async () => {
-    const cases = [['..', '../outside.docx', 403], ['绝对路径', path.join(work, 'outside.docx'), 403], ['指到外面的链接', 'link.docx', 403], ['不是 Word 文件', 'a.png', 415], ['不存在', '没有.docx', 404], ['空', '', 400]]
+    const cases = [['..', '../outside.docx', 403], ['绝对路径', path.join(work, 'outside.docx'), 403], ['指到外面的链接', 'link.docx', 403], ['不是 Office 文件', 'a.png', 415], ['不存在', '没有.docx', 404], ['空', '', 403]]
     for (const [name, file, want] of cases) {
       const r = await open(file)
       if (r.status !== want || r.json?.model) throw new Error(`${name}：答了 ${r.status}`)
     }
   })
-  s.step('只开工作区里的 Word 文件：..、绝对路径、指到外面的链接、别的类型都不开（Q7）', err)
+  s.step('只开工作区里的 Office 文件：..、绝对路径、指到外面的链接、别的类型都不开（Q7）', err)
+
+  err = await attempt(async () => {
+    const implicit = await api('open', { path: DOC })
+    const unknown = await api('open', { workspaceId: 'missing', path: DOC })
+    const personal = await api('open', { sessionId: main.id, path: DOC })
+    const other = await open(DOC)
+    const escaped = await api('open', { workspaceId: main.id, path: 'other-workspace/' + DOC })
+    if (implicit.status !== 403 || unknown.status !== 403 || escaped.status !== 403 ||
+      personal.json?.writable !== true || !personal.bytes.includes('个人工作区') ||
+      other.json?.writable !== false || !other.bytes.includes('初稿')) {
+      throw new Error('missing/unknown workspace, legacy sessionId or root isolation failed')
+    }
+  })
+  s.step('工作区隔离：拒绝缺失与未知 ID，sessionId 兼容；同名文档来自各自目录，跨工作区软链接被拒绝（Q7）', err)
 
   // ---- Read-only (Q8), and the document as the page gets it.
   let first
@@ -312,12 +201,19 @@ async function suite (s, cleanup) {
     first = await open(DOC)
     if (first.json?.kind !== 'docx' || first.json.writable !== false || !first.json.why) throw new Error(`打开的结果 ${clip(first.bytes.toString(), 200)}`)
     for (const name of ['save', 'undo', 'redo', 'new', 'copy', 'print']) {
-      const r = await request(port, 'POST', base + 'api/quire/' + name, { headers: same, body: { sessionId: 'x', path: DOC, version: first.json.version, ops: [{ op: 'para', block: 'p2', runs: [{ t: 'text', text: '改掉' }] }], kind: 'docx', name: '新文件' } })
+      const r = await request(port, 'POST', base + 'api/quire/' + name, { headers: same, body: { workspaceId: ro.id, path: DOC, version: first.json.version, ops: [{ op: 'para', block: 'p2', runs: [{ t: 'text', text: '改掉' }] }], kind: 'docx', name: '新文件' } })
       if (r.status !== 403 || r.json?.error?.code !== 'read-only') throw new Error(`${name} 答了 ${r.status} ${clip(r.bytes.toString(), 120)}`)
     }
     if (sha(fs.readFileSync(docFile)) !== before || fs.readdirSync(path.dirname(docFile)).length !== 1) throw new Error('文件被改了，或者旁边多出了文件')
   })
   s.step('只读：文档以 writable:false 打开，保存、撤销、重做、新建、另存、打印的接口都答 403，文件一个字节没变（Q8、Q16）', err)
+
+  const validPicture = (src, id) => {
+    if (typeof src !== 'string') return false
+    const url = new URL(src, origin + base)
+    return url.origin === origin && url.pathname === base + 'api/quire/image' &&
+      url.searchParams.get('workspace') === id && /^[0-9a-f]{24}$/.test(url.searchParams.get('k'))
+  }
 
   // ---- Pictures by address (Q10 to Q13).
   let pics = []
@@ -325,13 +221,17 @@ async function suite (s, cleanup) {
     const text = first.bytes.toString('utf8')
     pics = pictures(first.json.model)
     if (text.includes('data:image')) throw new Error('文档数据里还有整张内嵌的图')
-    if (pics.length !== 2 || !pics.every((p) => /^api\/quire\/image\?k=[0-9a-f]{24}$/.test(p.src ?? ''))) throw new Error(`图的地址是 ${JSON.stringify(pics.map((p) => p.src))}`)
+    if (pics.length !== 2 || !pics.every((p) => validPicture(p.src, ro.id))) throw new Error(`图的地址是 ${JSON.stringify(pics.map((p) => p.src))}`)
     if (pics[0].src === pics[1].src) throw new Error('两张不同的图得到了同一个地址')
     const media = new Set(unzip(fs.readFileSync(docFile)).filter((e) => e.name.startsWith('word/media/')).map((e) => sha(e.data())))
     for (const p of pics) {
       const r = await request(port, 'GET', base + p.src, {})
       if (r.status !== 200 || r.headers['content-type'] !== 'image/png' || !media.has(sha(r.bytes))) throw new Error(`${p.src} 答了 ${r.status} ${r.headers['content-type']}，${r.bytes.length} 字节，不是文件里的图`)
       if (!/immutable/.test(r.headers['cache-control'] ?? '')) throw new Error('图没有带上可以一直缓存的响应头')
+      const other = new URL(p.src, origin + base)
+      other.searchParams.set('workspace', 'missing')
+      const denied = await request(port, 'GET', other.pathname + other.search)
+      if (denied.status < 400 || denied.bytes.equals(r.bytes)) throw new Error('未知工作区可以读取图片')
     }
   })
   const docSize = fs.existsSync(docFile) ? fs.statSync(docFile).size : 0
@@ -355,13 +255,68 @@ async function suite (s, cleanup) {
     const gone = await request(port, 'GET', base + pics[1].src, {})
     if (kept.status !== 200 || gone.status !== 404) throw new Error(`留下的答 ${kept.status}，删掉的答 ${gone.status}`)
     // Put the second picture back for the page.
-    await gen('make', ws, DOC)
+    await gen('make', roDir, DOC)
   })
   s.step('删掉一张图：它的地址失效，留下的还在（Q13）', err)
 
+  err = await attempt(async () => {
+    for (const [file, kind, content] of [[DOC, 'docx', '个人工作区'], [SHEET, 'xlsx', '服务器'], [DECK, 'pptx', '流程']]) {
+      const u = new URL(host.url(file, main.id))
+      const page = await request(port, 'GET', u.pathname + u.search)
+      const opened = await api('open', { workspaceId: main.id, path: file })
+      if (page.status !== 200 || opened.status !== 200 || opened.json.kind !== kind || !opened.json.writable || !opened.bytes.includes(content)) {
+        throw new Error(`${kind} registered page/model mismatch (${page.status}/${opened.status})`)
+      }
+    }
+    const body = { workspaceId: main.id, path: DOC }
+    const file = path.join(main.dir, DOC)
+    const original = fs.readFileSync(file)
+    const { version } = (await api('open', body)).json
+    const saved = await api('save', { ...body, version, ops: [{ op: 'para', block: 'p1', runs: [{ t: 'text', text: '宿主编辑后的标题' }] }] })
+    if (saved.status !== 200 || !saved.bytes.includes('宿主编辑后的标题') || fs.readFileSync(file).equals(original)) {
+      throw new Error(`Writable workspace save failed (${saved.status})`)
+    }
+    const undone = await api('undo', body)
+    if (undone.status !== 200 || !fs.readFileSync(file).equals(original)) throw new Error(`Undo did not restore the original file (${undone.status})`)
+  })
+  s.step('三种注册地址提供各自的可写模型，个人工作区保存生效且撤销恢复原始文件', err)
+
+  err = await attempt(async () => {
+    const model = await startModel(cleanup)
+    const index = await startIndex(work, ro, model, cleanup, [pkg], { readOnly: true, hostEnv: host.env(ro.id) })
+    try {
+      const { version } = (await open(DOC)).json
+      const bytes = fs.readFileSync(path.join(ro.dir, 'a.png'))
+      const body = { workspaceId: ro.id, path: DOC }
+      const added = await api('pins', { ...body, op: 'add', pin: {
+        path: DOC, version, where: '[p1]', note: '请核对标题',
+        image: { data: bytes.toString('base64'), mediaType: 'image/png' }
+      } })
+      if (added.status !== 200) throw new Error(`pin add failed (${added.status})`)
+      await gen('replace', docFile, '初稿', '二稿')
+      await api('stat', body)
+      const staged = host.pins(ro.id)
+      if (staged.length !== 1 || staged[0].workspaceId || !staged[0].moved || staged[0].imageBase64 !== bytes.toString('base64')) {
+        throw new Error('host did not receive the pin, stale flag and image bytes')
+      }
+      const [shot] = await sendPins(host, index, ro, 'attachment', '按标注改一下')
+      if (!shot || !fs.readFileSync(shot.file).equals(bytes) ||
+        ![shot.file, DOC, '请核对标题', MOVED].every((part) => model.prompt.includes(part))) {
+        throw new Error('fixture host did not deliver the screenshot path and stale reference warning to the model')
+      }
+      await gen('make', roDir, DOC)
+    } finally { await index.stop() }
+  })
+  s.step('边车把截图字节和过期标记交给宿主，真实 Index 的下一轮模型请求收到截图路径与提示（Q22、Q23）', err)
+
+  await restartChecks(s, work, cleanup, pkg, host, main, ro, al, pageURL, chromeBin, token, request, gen, docFile, validPicture)
+}
+
+async function readonlyBrowser (s, work, cleanup, host, ro, pageURL, gen, docFile, validPicture, chromeBin, preview, model, index) {
+  let detail = ''
   // ---- The page, in a pane-sized Chrome.
   let c
-  err = await attempt(async () => { c = await Chrome.start(chromeBin, work, cleanup) })
+  let err = await attempt(async () => { c = await Chrome.start(chromeBin, work, cleanup) })
   if (!s.step('无头 Chrome 当窗格', err)) return
   const p = new Page(c)
   await c.send(c.session, 'Page.addScriptToEvaluateOnNewDocument', {
@@ -378,7 +333,6 @@ addEventListener('securitypolicyviolation', (e) => __errs.push('csp: ' + e.viola
     await c.waitLoaded()
     await p.waitJS(`return document.querySelectorAll('.quire .qd-page .qd-p').length > 3 && document.querySelectorAll('.qd-page img.qd-img').length === 2 && [...document.querySelectorAll('.qd-page img.qd-img')].every((i) => i.complete && i.naturalWidth > 0)`, 30000)
   }
-  const shown = (text) => p.js(`return document.querySelector('.qd-page').textContent.includes(${JSON.stringify(text)})`)
 
   err = await attempt(async () => {
     await size(1280, 900)
@@ -415,7 +369,7 @@ return {
     if (v.print) throw new Error('打印或导出 PDF 的按钮还在')
     if (!v.pin) throw new Error('标注按钮不见了')
     if (v.sheet < 300 || v.overflow) throw new Error(`纸张只有 ${v.sheet} 像素宽${v.overflow ? '，页面横向溢出' : ''}`)
-    if (!v.pics.every((u) => u.startsWith(base + 'api/quire/image?k='))) throw new Error(`图的地址 ${JSON.stringify(v.pics)}`)
+    if (!v.pics.every((u) => validPicture(u, ro.id))) throw new Error('图片地址缺少正确的工作区或内容哈希')
     if (v.errs.length) throw new Error(`页面报错：${v.errs.join('；')}`)
     detail = `纸张 ${v.sheet} 像素宽；${v.status}`
   })
@@ -424,14 +378,20 @@ return {
 
   err = await attempt(async () => {
     const bar = await p.js(`return { note: document.getElementById('qv-note')?.textContent ?? '', word: document.getElementById('qv-word')?.textContent ?? '', banner: [...document.querySelectorAll('.q-banner')].filter((b) => b.getClientRects().length).length }`)
-    if (!bar.note.includes(NOTICE) || !bar.note.includes('只读')) throw new Error(`顶上写的是「${bar.note}」`)
-    if (bar.word !== '用 Word 打开') throw new Error(`按钮写的是「${bar.word}」`)
-    const n = hostLog(log).length
+    if (!bar.note.includes(NOTICE) ) throw new Error(`顶上写的是「${bar.note}」`)
+    if (bar.word !== '用默认应用打开') throw new Error(`按钮写的是「${bar.word}」`)
+    const n = host.sent('file.open', 'sidecar').length
     await p.clickJS(`return __q.centre(document.getElementById('qv-word'))`)
-    const got = await waitLog(log, (l) => l.method === 'openFile', 5000)
-    if (got.args?.path !== DOC || hostLog(log).length !== n + 1) throw new Error(`宿主收到 ${JSON.stringify(got.args)}`)
+    await p.waitJS(`return !document.getElementById('qv-word').disabled`, 5000)
+    const calls = host.sent('file.open', 'sidecar').slice(n)
+    if (calls.length !== 1 || calls[0].workspaceId !== ro.id || path.resolve(ro.dir, calls[0].params.path) !== fs.realpathSync(docFile)) throw new Error('file.open did not carry the correct file and workspace')
+    host.refusals.set('file.open', 'default app refused by fixture')
+    try {
+      await p.clickJS(`return __q.centre(document.getElementById('qv-word'))`)
+      await p.waitJS(`return document.getElementById('qv-msg').textContent.includes('default app refused by fixture')`, 5000)
+    } finally { host.refusals.delete('file.open') }
   })
-  s.step('顶上的提示和「用 Word 打开」：点按钮，宿主收到 openFile，路径是这份文件在工作区里的相对路径（Q17）', err)
+  s.step('「用默认应用打开」带正确工作区和文件调用 file.open，宿主拒绝时页面显示原因（Q17）', err)
 
   // ---- Annotations at the top of the page (Q21).
   const pin = async (text, note, submit = true) => {
@@ -495,7 +455,7 @@ return {
     await label(3)
     model.script = []
     model.reply = '收到三条标注'
-    await al.prompt('chat-another-task', '按标注改一下')
+    const screenshots = await sendPins(host, index, ro, 'chat-another-task', '按标注改一下')
     seen = model.prompt
     const line = (who) => seen.split('\n').find((l) => l.includes(who)) ?? ''
     const next = (who) => { const ls = seen.split('\n'); const i = ls.findIndex((l) => l.includes(who)); return i < 0 ? '' : ls.slice(i, i + 3).join('\n') }
@@ -503,120 +463,195 @@ return {
     if (seen.includes('乙：')) throw new Error('删掉的那条也发出去了')
     if (!next('甲：').includes(MOVED) || !next('丙：').includes(MOVED)) throw new Error(`文件改过之前的标注没带上提醒：${JSON.stringify(seen)}`)
     if (next('丁：').includes(MOVED)) throw new Error('文件没再改过的那条也带了提醒')
-    if (model.images !== 3) throw new Error(`模型应收到 3 张截图，实际 ${model.images} 张`)
+    if (screenshots.length !== 3 || screenshots.some(({ file, bytes }) => !seen.includes(file) || !isImage(bytes) || !fs.readFileSync(file).equals(bytes))) {
+      throw new Error('模型没有收到三张可读的标注截图路径')
+    }
     await p.waitJS(`return !document.querySelector('#qv-pins .qpd') && !document.getElementById('qv-pins-label')?.textContent`, 10000)
   })
-  s.step('下一条亲手输入的消息带走标注：在另一个会话里发消息，模型同一轮收到三条标注和三张截图；文件改过之前标的两条带着「编号可能已经错位，请按原文找」，之后标的那条没有；页面顶上的一栏随之消失（Q22、Q23）', err, clip(seen.split('\n').filter((l) => /^\d\. /.test(l)).join(' / '), 400))
-
-  // ---- office_preview (Q26, Q27, Q29).
-  detail = ''
-  err = await attempt(async () => {
-    const n = hostLog(log).filter((l) => l.method === 'openPane').length
-    model.script = [call('office_preview', { file_path: DOC })]
-    model.reply = 'done'
-    await al.prompt('chat-preview-1', '打开预览')
-    const got = model.results[0]
-    const panes = hostLog(log).filter((l) => l.method === 'openPane')
-    if (panes.length !== n + 1) throw new Error(`宿主收到 ${panes.length - n} 次 openPane`)
-    const u = new URL(panes.at(-1).args.url)
-    if (u.origin !== origin || u.pathname !== base || u.searchParams.get('file') !== DOC) throw new Error(`请宿主打开的是别的地址（文件参数 ${JSON.stringify(u.searchParams.get('file'))}）`)
-    if (!got || got.isError) throw new Error(`office_preview 返回 ${JSON.stringify(got)}`)
-    if (got.text.includes('127.0.0.1') || got.text.includes(token) || got.text.includes('Wrote the preview') || /https?:/.test(got.text)) throw new Error(`返回里带了地址或者还在写 HTML：${got.text}`)
-    detail = got.text
-  })
-  s.step('office_preview：请宿主把窗格开到这份文件的预览页，返回里不带地址，也不再写 HTML 文件（Q26）', err, detail)
-
-  detail = ''
-  err = await attempt(async () => {
-    fs.writeFileSync(log + '.refuse', 'the user has taken over the pane')
-    model.script = [call('office_preview', { file_path: DOC })]
-    await al.prompt('chat-preview-2', '打开预览')
-    fs.rmSync(log + '.refuse')
-    const got = model.results[0]
-    if (!got || got.isError || !got.text.includes('the user has taken over the pane') || got.text.includes(token)) throw new Error(`office_preview 返回 ${JSON.stringify(got)}`)
-    detail = got.text
-  })
-  s.step('宿主不让开：工具不报错，只在返回里说明原因（Q27）', err, detail)
+  s.step('下一条亲手输入的消息带走标注：在另一个会话里发消息，模型同一轮收到三条标注和三个截图路径；文件改过之前标的两条带着「编号可能已经错位，请按原文找」，之后标的那条没有；页面顶上的一栏随之消失（Q22、Q23）', err, clip(seen.split('\n').filter((l) => /^\d\. /.test(l)).join(' / '), 400))
 
   err = await attempt(async () => {
-    const n = hostLog(log).filter((l) => l.method === 'openPane').length
-    await gen('sheet', path.join(ws, '报价.xlsx'))
-    model.script = [call('office_preview', { file_path: '报价.xlsx' })]
-    await al.prompt('chat-preview-3', '预览报价')
-    const got = model.results[0]
-    if (!got || got.isError || !got.text.includes('Wrote the preview')) throw new Error(`office_preview 返回 ${JSON.stringify(got)}`)
-    if (hostLog(log).filter((l) => l.method === 'openPane').length !== n) throw new Error('为表格也请宿主开了窗格')
-  })
-  s.step('office_preview：表格照旧写 HTML（Q29）', err)
-
-  // ---- The server goes with the runtime (Q24, Q4).
-  err = await attempt(async () => {
-    await al.stop()
+    await preview.stop()
     await p.waitJS(`const off = document.getElementById('qv-off'); return !!off && off.getClientRects().length > 0 && off.textContent.includes('预览已断开') && off.textContent.includes('打开预览')`, 15000)
   })
-  s.step('运行时退出：页面顶上显示「预览已断开，说「打开预览」重开」（Q24）', err)
+  s.step('边车退出后，页面显示「预览已断开」（Q24）', err)
   await p.shot('alcove-off.png')
+}
 
-  err = await attempt(async () => {
-    fs.rmSync(log, { force: true })
-    const again = await d.start('quire-alcove', ws, model, cleanup, { QUIRE_E2E_HOST_LOG: log, QUIRE_E2E_HOST_SYNC: '1' })
+async function mcpChecks (s, work, cleanup, pkg, host, main, ro, model) {
+  const script = [DOC, SHEET, DECK].map((file) => call('office_preview', { file_path: file }))
+  const first = host.sent('file.preview', 'mcp').length
+  model.script = script
+  const preview = await turn(work, main, model, cleanup, [pkg], '打开三份 Office 预览', 'previews', { hostEnv: host.env(main.id) })
+  const files = host.sent('file.preview', 'mcp').slice(first)
+  s.step('office_preview：Index 通过认证的宿主通道打开三种文件，工具结果没有预览地址（Q26、Q29）', preview.err ?? check(
+    host.sent('host.hello', 'mcp').some((c) => c.workspaceId === main.id) &&
+    files.length === script.length && files.every((f, i) => f.workspaceId === main.id && path.resolve(main.dir, f.params.path) === fs.realpathSync(path.join(main.dir, script[i].input.file_path))) &&
+    model.results.every((r) => !r.isError && r.text.includes('Opened the preview') && !/https?:/.test(r.text)), 'MCP preview dispatch or result did not match'))
+
+  model.script = [script[0]]
+  const reason = 'the user has taken over the pane'
+  host.refusals.set('file.preview', reason)
+  try {
+    const refused = await turn(work, main, model, cleanup, [pkg], '预览被宿主拒绝', 'refused', { hostEnv: host.env(main.id) })
+    const r = model.results[0]
+    s.step('宿主拒绝打开时，office_preview 返回原因（Q27）', refused.err ?? check(r && !r.isError && r.text.includes(reason) && !/https?:/.test(r.text), 'host refusal was not reported'))
+  } finally { host.refusals.delete('file.preview') }
+
+  const hostless = await turn(work, main, model, cleanup, [pkg], '没有宿主通道时请求预览', 'no-host')
+  s.step('宿主通道缺失时，office_preview 明确报错（Q1、Q28）', hostless.err ?? check(model.results[0]?.isError && /host channel is unavailable/i.test(model.results[0].text), 'missing host did not become a tool error'))
+
+  const outside = fs.readFileSync(path.join(work, 'outside.docx'))
+  const escaped = [
+    call('office_read', { file_path: '../outside.docx' }),
+    call('office_read', { file_path: path.join(work, 'outside.docx') }),
+    call('office_read', { file_path: 'link.docx' }),
+    call('docx_edit', { file_path: 'link.docx', edits: [{ op: 'replace', find: '初稿', replace: '不应修改' }] }),
+    call('docx_create', { file_path: 'other-workspace/escaped.docx', markdown: '不应写入' }),
+    call('docx_create', { file_path: 'bad-image.docx', markdown: '![工作区外的图](link.png)' }),
+    call('office_preview', { file_path: '../outside.docx' })
+  ]
+  const before = host.sent('file.preview', 'mcp').length
+  model.script = escaped
+  const denied = await turn(work, main, model, cleanup, [pkg], '检查文件及图片边界', 'confinement', { hostEnv: host.env(main.id) })
+  s.step('MCP 拒绝越界读、写、预览和图片软链接，工作区外的文件未被改动（Q7）', denied.err ?? check(
+    model.results.length === escaped.length && model.results.every((r) => r.isError && /outside the workspace/i.test(r.text)) &&
+    host.sent('file.preview', 'mcp').length === before && fs.readFileSync(path.join(work, 'outside.docx')).equals(outside) &&
+    !fs.existsSync(path.join(ro.dir, 'escaped.docx')) && !fs.existsSync(path.join(main.dir, 'bad-image.docx')),
+    'boundary results: ' + model.results.map((r) => clip(r.text, 140)).join(' / ')))
+
+  const mutation = call('docx_create', { file_path: 'blocked.docx', markdown: '不应写入' })
+  model.script = [call('office_read', { file_path: DOC }), script[0], mutation]
+  const readOnly = await turn(work, ro, model, cleanup, [pkg], '尝试只读工作区操作', 'readonly', { hostEnv: host.env(ro.id), readOnly: true })
+  s.step('Index 只读工作区只向模型提供读取和预览，强行调用创建也失败（Q8）', readOnly.err ?? check(
+    quireTools(model.tools).sort().join(',') === 'office_preview,office_read' && model.results.length === 3 &&
+    model.results.slice(0, 2).every((r) => !r.isError) && model.results[2].isError &&
+    !fs.existsSync(path.join(ro.dir, mutation.input.file_path)), 'Index read-only routing failed'))
+
+  const err = await attempt(async () => {
+    const home = fs.mkdtempSync(path.join(work, 'direct-mcp-'))
+    const env = mcpConfig(home, ro, [pkg], host.env(ro.id), true)
+    const { mcpServers } = JSON.parse(fs.readFileSync(env.ALCOVE_MCP_CONFIG))
+    const [entry] = Object.values(mcpServers)
+    const proc = startProcess(entry.command, entry.args, entry.cwd, home, entry.env, cleanup)
     try {
-      const r2 = await waitLog(log, (l) => l.method === 'registerPreview')
-      const m = /^http:\/\/127\.0\.0\.1:(\d+)\/([0-9a-f]{32})\/\?file=\{path\}$/.exec(r2.args?.url ?? '')
-      if (!m) throw new Error(`登记的是 ${JSON.stringify(r2.args)}`)
-      if (m[2] === token) throw new Error('两次启动的令牌一样')
-      const p2 = +m[1]
-      const b2 = `/${m[2]}/`
-      const h2 = { origin: `http://127.0.0.1:${p2}` }
-
-      // Verify syncPins retry on failure: both when adding a pin AND when clearing to empty!
-      fs.writeFileSync(log + '.refuse-sync', 'temporary bridge error')
-      const addRes = await request(p2, 'POST', b2 + 'api/quire/pins', {
-        headers: h2,
-        body: { op: 'add', pin: { path: DOC, where: '[p1]', note: '重试验证标注' } }
-      })
-      if (addRes.status !== 200 || addRes.json?.items?.length !== 1) throw new Error(`add 返回 ${addRes.status}`)
-      // Wait for initial refused syncPins attempt
-      await waitLog(log, (l) => l.method === 'syncPins' && l.args?.items?.length === 1, 5000)
-      fs.rmSync(log + '.refuse-sync', { force: true })
-      const beforeRetryCount = hostLog(log).filter((l) => l.method === 'syncPins').length
-      await request(p2, 'POST', b2 + 'api/quire/stat', { headers: h2, body: { path: DOC } })
-      await waitLog(log, (l) => l.method === 'syncPins' && hostLog(log).filter((x) => x.method === 'syncPins').length > beforeRetryCount, 5000)
-
-      // Once synced, an idle stat must NOT re-send syncPins
-      await sleep(100)
-      const steadyCount = hostLog(log).filter((l) => l.method === 'syncPins').length
-      await request(p2, 'POST', b2 + 'api/quire/stat', { headers: h2, body: { path: DOC } })
-      await sleep(100)
-      if (hostLog(log).filter((l) => l.method === 'syncPins').length !== steadyCount) {
-        throw new Error('已同步成功后空闲 stat 仍在重复发送 syncPins')
+      const version = '2025-06-18'
+      await proc.rpc.call('initialize', { protocolVersion: version, capabilities: {}, clientInfo: { name: 'quire-e2e', version: '1' } })
+      proc.rpc.notify('notifications/initialized')
+      const { tools } = await proc.rpc.call('tools/list', {})
+      const hinted = tools.filter((t) => t.annotations?.readOnlyHint).map((t) => t.name).sort().join(',')
+      const writeTools = tools.filter((t) => /_(create|edit)$/.test(t.name))
+      if (hinted !== 'office_preview,office_read' || writeTools.length !== 6) throw new Error('Bad MCP readOnlyHint annotations')
+      const original = fs.readFileSync(path.join(ro.dir, DOC))
+      const before = fs.readdirSync(ro.dir).sort().join()
+      for (const tool of writeTools) {
+        const [kind] = tool.name.split('_')
+        const args = { file_path: tool.name === 'docx_edit' ? DOC : 'forbidden.' + kind, markdown: '不应写入', edits: [] }
+        const result = await proc.rpc.call('tools/call', { name: tool.name, arguments: args })
+        if (!result.isError || !result.content.some((b) => /read-only/.test(b.text))) throw new Error(`${tool.name} did not enforce read-only mode`)
       }
-
-      // Now fail syncPins on clear (empty items) and verify stat retries clearing too!
-      fs.writeFileSync(log + '.refuse-sync', 'temporary bridge error on clear')
-      await request(p2, 'POST', b2 + 'api/quire/pins', { headers: h2, body: { op: 'clear' } })
-      await waitLog(log, (l) => l.method === 'syncPins' && Array.isArray(l.args?.items) && l.args.items.length === 0, 5000)
-      const failedClearCount = hostLog(log).filter((l) => l.method === 'syncPins').length
-      fs.rmSync(log + '.refuse-sync', { force: true })
-      await request(p2, 'POST', b2 + 'api/quire/stat', { headers: h2, body: { path: DOC } })
-      await waitLog(log, (l) => l.method === 'syncPins' && hostLog(log).filter((x) => x.method === 'syncPins').length > failedClearCount && l.args?.items?.length === 0, 5000)
-    } finally {
-      fs.rmSync(log + '.refuse-sync', { force: true })
-      await again.stop()
-    }
+      if (fs.readdirSync(ro.dir).sort().join() !== before || !fs.readFileSync(path.join(ro.dir, DOC)).equals(original)) throw new Error('Read-only MCP modified the workspace')
+    } finally { await proc.stop() }
   })
-  s.step('重启后令牌换了，且 syncPins 失败时后续 stat 自动补发（含清空至 0 条，Q4）', err)
+  s.step('绕过 Index 直接调用 MCP 的六个写工具，全部因只读拒绝且磁盘无变化（Q8）', err)
+}
 
-  // ---- The package (Q30).
+async function restartChecks (s, work, cleanup, pkg, host, main, ro, sidecar, pageURL, chromeBin, token, send, gen, docFile, validPicture) {
+  let browserError
+  if (!chromeBin) {
+    s.step('无头 Chrome 当窗格', new Error('没有找到 Chrome 或 Edge，请设置 QUIRE_E2E_CHROME'))
+  } else {
+    const err = await attempt(async () => {
+      const model = await startModel(cleanup)
+      const index = await startIndex(work, ro, model, cleanup, [pkg], { hostEnv: host.env(ro.id), readOnly: true })
+      await readonlyBrowser(s, work, cleanup, host, ro, pageURL, gen, docFile, validPicture, chromeBin, sidecar, model, index)
+    })
+    if (err) browserError = err
+  }
+  if (browserError) s.step('只读浏览器检查运行到底', browserError)
+  await sidecar.stop()
+
+  const old = new URL(pageURL)
+  const gone = await attempt(() => send(+old.port, 'GET', old.pathname + old.search))
+  s.step('边车退出后旧地址停止服务，宿主丢弃注册（Q24）', check(!!gone && !host.registration, 'Old sidecar registration remains usable'))
+
+  let restarted
+  let post
+  let err = await attempt(async () => {
+    restarted = await host.startSidecar(pkg)
+    const [, rawPort, nextToken] = templatePattern.exec(host.registration.url)
+    if (nextToken === token) throw new Error('Sidecar reused its previous token')
+    const port = +rawPort
+    const headers = { origin: `http://127.0.0.1:${port}` }
+    const url = new URL(host.url(DOC, ro.id))
+    const page = await send(port, 'GET', url.pathname + url.search)
+    const stale = await send(port, 'GET', old.pathname + old.search)
+    if (page.status !== 200 || stale.status !== 404) throw new Error('Restarted sidecar rejected its new token or accepted the stale one')
+    post = (name, body, id = ro.id) => send(port, 'POST', url.pathname + 'api/quire/' + name, {
+      headers, body: { workspaceId: id, path: DOC, ...body }
+    })
+    const open = await post('open', {})
+    if (open.status !== 200 || open.json.kind !== 'docx') throw new Error('Fresh sidecar cannot open the document')
+  })
+  if (!s.step('重启重新登记三种格式并换令牌，旧令牌被拒绝，新页面可读（Q4）', err)) return
+
   err = await attempt(async () => {
-    const pj = JSON.parse(fs.readFileSync(path.join(ROOT, 'plugin', 'package.json'), 'utf8'))
-    const a = pj.alcove
-    if (a?.protocol !== 1 || typeof a.host !== 'string' || !a.host || JSON.stringify(a.previews) !== '[".docx"]' || JSON.stringify(a.profiles) !== '["personal"]' || !Array.isArray(a.capabilities)) throw new Error(`alcove 字段是 ${JSON.stringify(a)}`)
-    const served = ['lib/preview/index.html', 'lib/preview/boot.js', 'lib/preview/react.production.min.js', 'lib/preview/react-dom.production.min.js', 'lib/preview/LICENSE-react', 'lib/client.js', 'lib/preview-host.js']
-    for (const f of served) {
-      if (!fs.existsSync(path.join(ROOT, 'plugin', f))) throw new Error(`缺少 ${f}`)
-      if (!pj.files.some((x) => f === x || f.startsWith(x + '/'))) throw new Error(`${f} 不在 package.json 的 files 里，发布时会漏掉`)
+    const add = (note, id = ro.id) => post('pins', { op: 'add', pin: { path: DOC, where: '[p1]', note } }, id)
+    await add('另一个工作区的待发标注', main.id)
+    await add('已发送的标注')
+    const sent = host.pins(ro.id)
+    if (sent.length !== 1) throw new Error('missing staged pin')
+    await add('发送后新加的标注')
+    host.acknowledge(ro.id, sent)
+    let remaining
+    for (const end = Date.now() + 5000; Date.now() < end; await sleep(100)) {
+      remaining = (await post('pins', {})).json?.items
+      if (remaining?.length === 1 && remaining[0].note === '发送后新加的标注') break
+    }
+    if (remaining?.length !== 1 || remaining[0].note !== '发送后新加的标注') throw new Error('ack discarded a new pin or left a sent pin')
+    host.acknowledge(ro.id)
+    let count
+    for (const end = Date.now() + 5000; Date.now() < end; await sleep(100)) {
+      count = (await post('pins', {})).json?.items?.length
+      if (count === 0) break
+    }
+    if (count !== 0 || (await post('pins', {}, main.id)).json?.items?.[0]?.note !== '另一个工作区的待发标注') {
+      throw new Error('ack did not clear the right workspace')
     }
   })
-  s.step('package.json：alcove 字段声明 protocol 1、personal、previews [".docx"]；页面用到的文件都在随包发布的 files 里（Q30）', err)
+  s.step('onClearPins 只清理已发送条目，待发新标注与另一工作区标注保留（Q21、Q22）', err)
+
+  err = await attempt(async () => {
+    const count = () => host.sent('pins.sync', 'sidecar').length
+    host.refusals.set('pins.sync', 'temporary host refusal')
+    try {
+      const add = await post('pins', { op: 'add', pin: { path: DOC, where: '[p1]', note: '重试验证标注' } })
+      if (add.status < 400 || !(await post('stat', {})).json?.syncError?.includes('temporary host refusal')) throw new Error('Pin refusal not reported')
+    } finally { host.refusals.delete('pins.sync') }
+    const before = count()
+    await post('stat', {})
+    if (count() <= before || host.pins(ro.id).length !== 1) throw new Error('stat did not retry refused pins')
+    const stable = count()
+    await post('stat', {})
+    if (count() !== stable) throw new Error('idle stat re-sent accepted pins')
+    host.refusals.set('pins.sync', 'clear temporarily refused')
+    try {
+      const clear = await post('pins', { op: 'clear' })
+      if (clear.status < 400 || host.pins(ro.id).length !== 1) throw new Error('Expected a refused clear and the host pin still staged')
+    } finally { host.refusals.delete('pins.sync') }
+    await post('stat', {})
+    if (host.pins(ro.id).length !== 0) throw new Error('stat did not retry the refused empty pin snapshot')
+  })
+  s.step('宿主拒绝 pins.sync 后，后续 stat 自动重发，包括清空为 0 条，并且成功后不重复发送', err)
+
+  await restarted.stop()
+  err = await attempt(async () => {
+    await host.startSidecar(pkg, { ALCOVE_READ_ONLY: '1' })
+    const url = new URL(host.url(DOC, main.id))
+    const r = await send(+url.port, 'POST', url.pathname + 'api/quire/open', {
+      headers: { origin: url.origin }, body: { workspaceId: main.id, path: DOC }
+    })
+    if (r.status !== 200 || r.json.writable !== false) throw new Error('Sidecar did not respect ALCOVE_READ_ONLY')
+  })
+  s.step('边车 ALCOVE_READ_ONLY=1 时，个人工作区也以只读打开（Q8）', err)
 }

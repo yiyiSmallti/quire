@@ -1,20 +1,27 @@
-// End-to-end runs of quire, the only test mechanism of this repository.
-// They drive the real pieces and write report/quire-e2e.md, with the
-// generated documents, previews and screenshots beside it:
+// Quire end-to-end failure modes covered by this entry:
 //
-//   - vanilla: real dsh with the plugin package; a fake model calls every
-//     Agent tool, and readers other than quire check the files.
-//   - web: dsh web with the plugin, driven by a headless Chrome.
-//   - alcove: real dsh with the plugin and a stand-in for Alcove's bridge;
-//     the preview page quire serves is opened in a headless Chrome.
-//   - engine: real dsh with the plugin and a second package that carries a
-//     copy of the Word engine and calls it, as a plugin built on it does.
+// - npm omits the MCP/sidecar entry points, skill files or browser assets,
+//   or their packed Alcove declarations cannot start on real Index.
+// - The model loses an Office tool, its schema, its result/error, or the
+//   installed skill. Creates/edits corrupt Office content or formatting.
+// - An independent consumer cannot run the copied Word engine, or its
+//   XML, native-reader output, references and formatting regress.
+// - Word/Excel/PowerPoint previews fail to register or mount, overflow,
+//   lose controls or artwork, or fail to save, undo, print or create files.
+// - An incorrect token, origin, workspace ID, traversal or symlink exposes
+//   files. A read-only model, direct MCP or HTTP caller can write a file.
+// - A missing/refusing host is reported as success, a restart keeps an old
+//   registration, or a stopped sidecar leaves the browser without feedback.
+// - Annotations lose screenshots or stale-ref warnings, cross workspaces,
+//   fail to retry on refusal, or survive host acknowledgement incorrectly.
 //
-// node e2e/run.mjs [vanilla] [web] [alcove] [engine]   (no argument runs all)
-// Needs node and dsh (on PATH, or QUIRE_E2E_DSH: an executable or bin.js,
-// run with QUIRE_E2E_NODE); the web and alcove runs also Chrome or Edge
-// (QUIRE_E2E_CHROME).
+// node e2e/run.mjs [vanilla] [web] [alcove] [engine]   (default: all)
+// QUIRE_E2E_INDEX_BIN is required. Set ALCOVE_RUNTIME_MODULES when Index's
+// pi-ai is not installed beside Node. Web/alcove also need Chrome or Edge
+// (QUIRE_E2E_CHROME). QUIRE_E2E_NODE overrides Node for JS subprocesses.
+// Every suite uses local, disposable model/workspace/host fixtures.
 import { Report } from './harness.mjs'
+import { indexBin } from './index-runtime.mjs'
 import { vanilla } from './vanilla.mjs'
 import { web } from './web.mjs'
 import { alcove } from './alcove.mjs'
@@ -28,6 +35,10 @@ for (const name of pick) {
     process.exit(2)
   }
 }
+try { indexBin() } catch (err) {
+  console.error(err.message)
+  process.exit(2)
+}
 const rep = new Report()
 for (const [name, fn] of Object.entries(suites)) {
   if (pick.length && !pick.includes(name)) continue
@@ -37,7 +48,9 @@ for (const [name, fn] of Object.entries(suites)) {
     rep.section(name).step('运行到底', err)
   }
 }
-rep.write()
+const full = Object.keys(suites).every((name) => !pick.length || pick.includes(name))
+const report = full ? 'quire-e2e.md' : 'quire-e2e-' + [...new Set(pick)].sort().join('-') + '.md'
+rep.write(report)
 const total = rep.sections.reduce((n, s) => n + s.lines.length, 0)
-console.log(`\n${total} steps, ${rep.fails} failed; report: e2e/report/quire-e2e.md`)
-process.exit(rep.fails ? 1 : 0)
+console.log(`\n${total} steps, ${rep.fails} failed; report: e2e/report/${report}`)
+process.exitCode = rep.fails ? 1 : 0
