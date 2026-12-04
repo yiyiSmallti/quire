@@ -1,14 +1,10 @@
-// The page around quire's editor in Alcove's pane. client.js is quire's
-// own, loaded as it is; this file gives it the three things dsh web would
-// (the module loader, React, the slots its two components go in) and does
-// what the pane needs besides: watch the file and swap the content in
-// place when it changed, show the waiting annotations at the top, keep a
-// narrow pane for the paper, and say so when the server is gone.
+// Alcove sidecar page: workspace identity, editor mounting, file watching,
+// pending annotations and connection state.
 (() => {
   'use strict'
   const FILE = new URLSearchParams(location.search).get('file') || ''
-  // What client.js takes for the Session: here only the name its pins go by.
-  const BUCKET = 'alcove-workspace'
+  // The host substitutes the workspace ID in the registered URL template.
+  const BUCKET = new URLSearchParams(location.search).get('workspace') || ''
   const NARROW = 900
   const EVERY = 2000
   const $ = (id) => document.getElementById(id)
@@ -23,7 +19,7 @@
   }
 
   async function post (name, body) {
-    const res = await fetch('api/quire/' + name, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    const res = await fetch('api/quire/' + name, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...body, workspaceId: BUCKET }) })
     const data = await res.json().catch(() => ({}))
     if (!res.ok) throw new Error(data?.error?.message ?? 'HTTP ' + res.status)
     return data
@@ -45,12 +41,11 @@
   // when the content differs.
   function Editor ({ Body }) {
     const s = useStore()
-    const address = 'dsh-resource://file/session/' + BUCKET + '/' + FILE.split('/').map(encodeURIComponent).join('/')
+    const address = 'quire-resource://file/session/' + encodeURIComponent(BUCKET) + '/' + FILE.split('/').map(encodeURIComponent).join('/')
     return h(Body, { resourceAddress: address, useResource: () => ({ value: { version: s.version } }) })
   }
 
-  // The pill reads the pins again whenever what it is given moves on; in
-  // dsh web that is the chat composer, here the revision the server reports.
+  // The pill reloads pins when the sidecar reports a new revision.
   function Waiting ({ Dock }) {
     const s = useStore()
     return h(Dock, { sessionId: BUCKET, input: { phase: 'rev' + s.rev, queue: [], draft: '' }, session: { running: false, pendingSubmissions: [] } })
@@ -66,12 +61,13 @@
   async function look () {
     let r
     try { r = await post('stat', { path: FILE }) } catch {
-      // The runtime exits when left idle, and the server with it.
+      // The sidecar is independent of the runtime; show when its HTTP server stops.
       if (++misses >= 3) $('qv-off').hidden = false
       return
     }
     misses = 0
     $('qv-off').hidden = true
+    $('qv-msg').textContent = r.syncError || ''
     if (r.pins?.rev !== state.rev) set({ rev: r.pins?.rev ?? 0 })
     if (seen === undefined) { seen = r.version; return }
     if (r.version !== seen) { seen = r.version; pending = r.version }
@@ -118,23 +114,12 @@
     b.disabled = false
   })
 
-  // client.js calls this once, as dsh web's module loader would be called.
-  window.__ModuleLoader__ = {
-    load ({ factory }) {
-      const mod = factory((name) => {
-        if (name === 'react') return React
-        throw new Error('quire preview: no module ' + name)
-      })
-      const slots = {}
-      mod.apply({
-        effect: (fn) => fn(),
-        documentPreviews: { register: () => () => {} },
-        slots: { inject: (name, fn) => fn(), register: (def, Component) => { slots[def.id ?? def.key] = Component; return () => {} } },
-        get: () => undefined
-      })
-      // The first look sets what "changed" is measured from, before the
-      // editor opens the file: a change in between is then not missed.
-      look().finally(() => mount(slots['@precinct/quire/editor'], slots['quire-pins']))
-    }
+  window.mountQuire = ({ Body, Dock, navigate }) => {
+    navigate((address) => {
+      const rel = address.split('/').slice(5).map(decodeURIComponent).join('/')
+      location.href = '?file=' + encodeURIComponent(rel) + '&workspace=' + encodeURIComponent(BUCKET)
+    })
+    // Establish the initial version before mounting so an intervening change is noticed.
+    look().finally(() => mount(Body, Dock))
   }
 })()

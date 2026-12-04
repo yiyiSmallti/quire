@@ -1,19 +1,7 @@
-// Quire in dsh web: open .docx, .xlsx and .pptx from the right Sidebar's
-// file preview and edit them in place. The Host half (ui-host.js) reads
-// the file into an editing model and applies what the person changes,
-// so untouched content stays as it was; saving is automatic, one batch
-// at a time, and refused when the Agent changed the file meanwhile.
-//
-// Loaded by dsh's client module system (window.__ModuleLoader__); React
-// comes from the platform module table, the editors themselves are plain
-// DOM.
-window.__ModuleLoader__.load({
-  id: '@precinct/quire',
-  factory: (require) => {
-    const module = { exports: {} }
-    const React = require('react')
+// Standalone Quire editor. React is bundled with the sidecar page; the
+// document engines preserve content outside the requested edit operations.
+(() => {
     const { useEffect, useRef } = React
-    const ID = '@precinct/quire/editor'
 
     // ------------------------------------------------------------ helpers
 
@@ -37,9 +25,9 @@ window.__ModuleLoader__.load({
     const colName = (n) => { let s = ''; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26) } return s }
     const cellName = (r, c) => colName(c) + r
 
-    // The file-address grammar of dsh's resource model.
+    // Workspace-scoped address shared by the page and editor.
     function parseFileAddress (address) {
-      const PREFIX = 'dsh-resource://file/'
+      const PREFIX = 'quire-resource://file/'
       if (typeof address !== 'string' || !address.startsWith(PREFIX)) return undefined
       const end = address.search(/[?#]/)
       const [scope, id, ...segments] = address.slice(PREFIX.length, end === -1 ? undefined : end).split('/')
@@ -54,7 +42,7 @@ window.__ModuleLoader__.load({
       let res
       try {
         res = await fetch(`api/quire/${name}`, { method: 'POST', headers: { 'content-type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify(body) })
-      } catch (err) { throw new ApiError(0, { error: { code: 'network', message: '连接不到 dsh：' + err.message } }) }
+      } catch (err) { throw new ApiError(0, { error: { code: 'network', message: '连接不到预览服务：' + err.message } }) }
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new ApiError(res.status, data)
       return data
@@ -329,7 +317,7 @@ window.__ModuleLoader__.load({
 
     // ------------------------------------------------------------ pins
     // A pin is a note about one spot in the file for the Agent. Pins wait
-    // on the dsh server (api/quire/pins), per Session, with a picture of
+    // on the sidecar (api/quire/pins), per workspace, with a picture of
     // the boxed area, and fold into a pill above the chat composer
     // (QuirePinDock), never in the draft. The next message the person
     // sends takes them and their pictures along to the Agent, and the
@@ -640,8 +628,8 @@ window.__ModuleLoader__.load({
     // Doc owns one open file: its version, saving, undo and redo, and
     // changes made elsewhere. The editor supplies collect(), load() and
     // saved().
-    // hostCtx is dsh's client context, for opening files in the sidebar.
-    let hostCtx
+    // The page supplies navigation to another file in the same workspace.
+    let openResource
     const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '')
     // keyName writes a shortcut the way this computer names its keys.
     const keyName = (s) => isMac ? s : s.replace(/⇧/g, 'Shift+').replace(/⌘/g, 'Ctrl+').replace(/⌥/g, 'Alt+')
@@ -986,9 +974,8 @@ window.__ModuleLoader__.load({
 
       // openFile shows another workspace file in a sidebar tab of its own.
       openFile (path) {
-        const address = 'dsh-resource://file/session/' + encodeURIComponent(this.doc.file.sessionId) + '/' + path.split('/').map(encodeURIComponent).join('/')
-        const side = hostCtx?.get?.('sidebarRight')
-        try { if (side?.openResource) { side.openResource(address); this.toast(`已创建 ${path}`, 'info'); return } } catch {}
+        const address = 'quire-resource://file/session/' + encodeURIComponent(this.doc.file.sessionId) + '/' + path.split('/').map(encodeURIComponent).join('/')
+        try { if (openResource) { openResource(address); this.toast(`已创建 ${path}`, 'info'); return } } catch {}
         this.toast(`已创建 ${path}，在“文件”里打开它。`, 'info')
       }
 
@@ -1001,6 +988,7 @@ window.__ModuleLoader__.load({
       }
 
       readOnly (why) {
+        this.root.classList.toggle('q-readonly', !!why)
         this.banner.hidden = !why
         this.banner.textContent = why ? `只读：${why}` : ''
         this.undoBtn.hidden = this.redoBtn.hidden = this.undoMore.hidden = this.redoMore.hidden = !!why
@@ -1158,12 +1146,12 @@ window.__ModuleLoader__.load({
 
       async pinSend (t, note) {
         const file = this.doc.file
-        const pin = { path: file.path, where: t.where, quote: t.quote !== undefined ? oneLine(t.quote) : '', extra: t.extra ? oneLine(t.extra) : '', note: note.trim() }
+        const pin = { path: file.path, version: this.doc.version, where: t.where, quote: t.quote !== undefined ? oneLine(t.quote) : '', extra: t.extra ? oneLine(t.extra) : '', note: note.trim() }
         const picture = await t.picture
         if (picture) { pin.image = picture.image; pin.thumb = picture.thumb }
         try {
           const r = await pinStore.call(file.sessionId, 'add', { pin })
-          this.toast(`已添加到聊天框上方，共 ${r.items.length} 条标注，随下一条消息发给 Agent`)
+          this.toast(`已添加到页面上方，共 ${r.items.length} 条标注，随下一条消息发给 Agent`)
         } catch (err) {
           this.toast(`标注没有保存：${err.message}`, 'warn')
         }
@@ -9147,7 +9135,7 @@ window.__ModuleLoader__.load({
       failed () { this.renderAfter = false; this.reselect = undefined; this.show(this.pos(), true) }
     }
 
-    // ------------------------------------------------------------ dsh glue
+    // ------------------------------------------------------- page components
 
     async function start (host, address, onReady, onFail) {
       const file = parseFileAddress(address)
@@ -9845,34 +9833,6 @@ window.__ModuleLoader__.load({
       styled = true
     }
 
-    const inject = ['slots', 'documentPreviews']
-    function apply (ctx) {
-      injectStyles()
-      hostCtx = ctx
-      ctx.effect(() => ctx.documentPreviews.register({
-        id: ID,
-        extensions: ['docx', 'xlsx', 'pptx'],
-        binaryExtensions: ['docx', 'xlsx', 'pptx'],
-        priority: 'extension',
-        title: () => 'Quire 编辑',
-        loading: 'renderer'
-      }), 'quire: document editor')
-      ctx.effect(() => ctx.slots.inject('sidebar.right.tab.document', () => ctx.slots.register({
-        name: 'sidebar.right.tab.document',
-        key: ID
-      }, QuireBody)), 'quire: editor body')
-      // Pins waiting for the next message, above the composer.
-      ctx.effect(() => ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
-        name: 'conversation.input.dock',
-        id: 'quire-pins',
-        order: 30,
-        inject: (sessionId) => ({ sessionId })
-      }, QuirePinDock)), 'quire: pin dock')
-    }
-
-    module.exports.apply = apply
-    module.exports.inject = inject
-    module.exports.name = 'quire'
-    return module.exports
-  }
-})
+    injectStyles()
+    window.mountQuire({ Body: QuireBody, Dock: QuirePinDock, navigate: (fn) => { openResource = fn } })
+})()

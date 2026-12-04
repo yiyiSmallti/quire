@@ -1,16 +1,11 @@
-<img src="https://raw.githubusercontent.com/yiyiSmallti/quire/main/market/icon.svg" width="64" alt="Quire 图标">
-
 # @precinct/quire
 
-dsh 插件：Agent 读、新建、修改 Word 文档（.docx）、Excel 表格（.xlsx）和 PowerPoint 演示文稿（.pptx），只改要改的地方，其余内容原样保留。纯 JS、零依赖，原版 dsh 装上即可用。
+Alcove >=0.2.0 的 Office 文档插件，Node >=20、零运行时依赖。MCP 工具保持原有名称和参数：`office_read`、`docx_create`、`docx_edit`、`xlsx_create`、`xlsx_edit`、`pptx_create`、`pptx_edit`、`office_preview`。
 
-- Agent 工具：`office_read`、`docx_create`、`docx_edit`、`xlsx_create`、`xlsx_edit`、`pptx_create`、`pptx_edit`、`office_preview`。
-- `office_preview` 把预览写成 HTML 文件并返回路径。
-- dsh web：右侧边栏打开 .docx/.xlsx/.pptx 时换成 Office 式编辑器，人可以直接改；框选文件里的某处写下问题，标注连同截图随下一条消息发给 Agent。
-- Alcove：点工作区里的 .docx，对话旁的窗格里打开同一个编辑器的只读预览，可以框选标注；`office_preview` 也改为请 Alcove 打开这一页。
+工具只访问 `ALCOVE_WORKSPACE_DIR` 内的文件和图片；`ALCOVE_READ_ONLY=1` 拒绝写入。`office_read` 与 `office_preview` 标为只读工具。预览通过 `alcove-plugin/1` 宿主通道的 `file.preview` 打开。
 
-![dsh web 里的 Quire：左边是对话，右边编辑季度报告，聊天框上方是一条带截图的标注](https://raw.githubusercontent.com/yiyiSmallti/quire/main/docs/images/overview.webp)
+独立 Node 边车在 hello/ready 后登记 `.docx`、`.xlsx` 和 `.pptx`，在 127.0.0.1 提供预览与编辑页。URL 包含文件路径和工作区 ID。个人工作区可编辑；插件托管工作区保持只读。标注经边车 `pins.sync` 发给 Alcove，宿主 `onClearPins` 回执清除已消费项，期间新建或改写的标注保留。边车重启重新登记地址；未发送标注及撤销历史不跨重启恢复。
 
-安装：`dsh plugin --profile web add @precinct/quire`，或在 dsh web 侧栏「插件」→「添加插件」输入包名。
+包由 `npm pack --ignore-scripts` 构建，按 Alcove 插件安装流程安装。MCP、边车和技能在 `package.json` 的 `alcove` 字段声明，不再使用 dsh bundle。
 
-源码与测试见 [GitHub 仓库](https://github.com/yiyiSmallti/quire)。
+源码、完整功能说明及可重复 Index e2e 命令见 [GitHub 仓库](https://github.com/yiyiSmallti/quire)。

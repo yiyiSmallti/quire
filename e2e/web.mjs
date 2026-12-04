@@ -1,14 +1,16 @@
-// dsh web with the plugin, driven by a headless Chrome: the person edits
-// Word, Excel and PowerPoint files in the right Sidebar, the files on disk
-// follow, and annotations reach the model with the next message.
+// The packed sidecar editor in headless Chrome. Browser edits to Word,
+// Excel and PowerPoint reach disk, and pending annotations reach real Index.
 import { spawn } from 'node:child_process'
 import path from 'node:path'
 import fs from 'node:fs'
 import { Chrome, Page, chromePath, jsStr, pt } from './chrome.mjs'
 import {
-  Cleanup, Dsh, E2E, ROOT, attempt, chart, count, findDsh, keep, packPlugin,
-  partsLike, run, shortTemp, sleep, startModel, unzip, waitFile, which, zipPartOr
+  Cleanup, E2E, attempt, chart, count, keep,
+  partsLike, run, shortTemp, sleep, unzip, waitFile, which, zipPartOr
 } from './harness.mjs'
+
+import { pack, startIndex, startModel } from './index-runtime.mjs'
+import { fakeHost, isImage, sendPins, workspace } from './host.mjs'
 
 const sharedOrInline = (file) => zipPartOr(file, 'xl/sharedStrings.xml') + zipPartOr(file, 'xl/worksheets/sheet1.xml')
 
@@ -23,32 +25,6 @@ function notesOf (file) {
     }
   } catch {}
   return out
-}
-
-// startWeb runs dsh web in the workspace on a free port and returns its
-// signed-in address; the address carries a token, so it is never logged.
-export function startWeb (d, ws, model, cleanup) {
-  const [cmd, ...rest] = d.argv('--profile', 'quire-web', '--no-open', '--port', '0')
-  const child = spawn(cmd, rest, {
-    cwd: ws,
-    env: { ...process.env, ...d.env, DEEPSEEK_API_KEY: 'sk-quire-e2e', DEEPSEEK_BASE_URL: model.url },
-    stdio: ['ignore', 'pipe', 'pipe']
-  })
-  const exited = new Promise((resolve) => child.on('close', resolve))
-  cleanup.add(async () => { child.kill('SIGKILL'); await exited })
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('dsh web 90 秒内没有打印地址')), 90000)
-    let buf = ''
-    const scan = (d) => {
-      buf += d
-      const m = /dsh web: (http:\/\/\S+)/.exec(buf)
-      if (m) { clearTimeout(timer); resolve(m[1]) }
-      if (buf.length > 1 << 20) buf = buf.slice(-4096)
-    }
-    child.stdout.on('data', scan)
-    child.stderr.on('data', scan)
-    child.on('error', (err) => { clearTimeout(timer); reject(err) })
-  })
 }
 
 // verifyWithPython reads the edited files with openpyxl and python-docx
@@ -78,67 +54,17 @@ print('；'.join(out))`
   })
 }
 
-// dismissDialogs clears what a fresh home shows first, a preview notice and
-// a sign-in prompt; the editor needs neither. They come up a moment after
-// load, one after the other.
-export async function dismissDialogs (p) {
-  for (const end = Date.now() + 8000; Date.now() < end; await sleep(400)) {
-    let v
-    try {
-      v = await p.js(`const d = [...document.querySelectorAll('[role=dialog]')].find((e) => __q.vis(e)); if (!d) return 'none'; const b = [...d.querySelectorAll('button')].find((b) => b.textContent.trim() === '继续') ?? d.querySelector('button[aria-label="关闭"], button[aria-label="Close"]'); return b ? __q.centre(b) : 'esc'`)
-    } catch {}
-    if (v === 'esc') await p.key('Escape').catch(() => {})
-    else if (v && typeof v === 'object') await p.click(pt(v).x, pt(v).y, 1).catch(() => {})
-  }
-}
-
-// enterSession opens the Session by its title and the right Sidebar's
-// workspace files.
-export async function enterSession (p, title, folder) {
-  // dsh web 0.2.2 files workspaces under collapsed groups (未分组 by
-  // default): open the group, then the workspace, until the Session shows.
-  for (const name of ['未分组', folder].filter(Boolean)) {
-    if (await p.js(`return !!__q.byText(${jsStr(title)}, false)`).catch(() => false) === true) break
-    if (await p.js(`return !!__q.byText(${jsStr(name)}, false)`).catch(() => false) !== true) continue
-    await p.clickText(name, false)
-    await sleep(500)
-  }
-  let e
-  for (let i = 0; i < 3; i++) {
-    e = await attempt(async () => {
-      await p.clickText(title, false)
-      await p.waitJS(`return document.title.includes(${jsStr(title)})`, 4000)
-    })
-    if (!e) break
-  }
-  if (e) throw e
-  await sleep(1000)
-  if (await p.js(`return !!__q.byText('工作区文件', true)`).catch(() => false) !== true) {
-    await p.clickJS(`return __q.centre(document.querySelector('button[aria-label="打开右侧边栏"]'))`)
-  }
-  await p.clickText('工作区文件', true)
-}
-
-// opener returns open, which shows a file of the workspace in the right
-// Sidebar.
-export function opener (p) {
+// Opening a file through the host's registered URL keeps the real preview
+// boot and client in charge of mounting the editor and annotation dock.
+export function opener (browser, host, ws) {
   return async (name) => {
-    const listed = () => p.js(`return !!__q.byText(${jsStr(name)}, true)`).catch(() => false)
-    // A click on the 文件 tab can land while the tab strip is still
-    // scrolling or re-rendering; click again until the file list shows.
-    for (let i = 0; i < 3 && await listed() !== true; i++) {
-      // With many files open the side bar's tab strip scrolls; bring
-      // its first tab (文件) back into view.
-      await p.js(`for (const e of document.querySelectorAll('body *')) { if (e.closest('.quire') || ![...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim() === '文件')) continue; let b = e; while (b && !b.getBoundingClientRect().width) b = b.parentElement; b?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) } return true`).catch(() => {})
-      await p.clickText('文件', true)
-      await p.waitJS(`return !!__q.byText(${jsStr(name)}, true)`, 5000).catch(() => {})
-    }
-    await p.clickText(name, true)
+    await browser.navigate(host.url(name, ws.id))
+    await browser.waitLoaded()
   }
 }
 
 export async function web (rep) {
-  const s = rep.section('dsh web：人在右侧栏直接编辑 Word / Excel / PowerPoint')
+  const s = rep.section('边车网页：直接编辑 Word / Excel / PowerPoint')
   const cleanup = new Cleanup()
   try {
     await suite(s, cleanup)
@@ -148,61 +74,44 @@ export async function web (rep) {
 }
 
 async function suite (s, cleanup) {
-  const dshBin = findDsh()
   const chromeBin = chromePath()
   const node = process.execPath
-  if (!dshBin || !chromeBin) {
-    s.step('找到 dsh、Chrome 和 node', new Error(`缺少 dsh=${jsStr(dshBin)} chrome=${jsStr(chromeBin)} node=${jsStr(node)}`))
+  if (!chromeBin) {
+    s.step('找到 Chrome', new Error('没有找到 Chrome 或 Edge，请设置 QUIRE_E2E_CHROME'))
     return
   }
-  const lib = path.join(ROOT, 'plugin', 'lib')
   const gen = path.join(E2E, 'gen')
   const work = shortTemp(cleanup)
   const ws = path.join(work, 'ws')
   fs.mkdirSync(ws, { recursive: true })
-  const d = new Dsh(dshBin, work)
-
-  // Files, a Session in their folder, and the web profile with quire.
+  const root = workspace('web workspace +1', ws)
   const model = await startModel(cleanup)
+  let lib
+  let index
+  let host
   let err = await attempt(async () => {
+    const pkg = await pack(work)
+    lib = pkg.lib
     chart(path.join(ws, 'chart.png'))
     await run({}, work, node, [path.join(gen, 'fixture.mjs'), lib, ws])
     await run({}, work, node, [path.join(gen, 'big.mjs'), lib, ws])
     await run({}, work, node, [path.join(gen, 'smartart.mjs'), lib, path.join(ws, '流程.pptx')])
-    const tgz = packPlugin(work)
-    await d.install('quire-e2e', tgz)
-    const turn = await d.turn('quire-e2e', ws, model, '看一下这几个文件')
-    if (turn.err) throw turn.err
-    await d.run('--profile', 'quire-web', '--from-default-profile', 'web', '--dump-config')
-    await d.run('plugin', '--profile', 'quire-web', 'add', tgz)
+    host = await fakeHost(work, cleanup, root)
+    await host.startSidecar(pkg)
+    index = await startIndex(work, root, model, cleanup, [pkg], { hostEnv: host.env(root.id) })
   })
-  if (!s.step('准备：用 quire 写出三个文件，sdk profile 跑一轮建出会话，web 模板 profile 装上本包', err)) return
-  let url = ''
-  err = await attempt(async () => { url = await startWeb(d, ws, model, cleanup) })
-  if (!s.step('启动 dsh web（随机端口）', err)) return
+  if (!s.step('从 npm 包启动 Index 和边车，并准备普通文件、长文档和 SmartArt 素材', err)) return
   let c
   err = await attempt(async () => { c = await Chrome.start(chromeBin, work, cleanup) })
   if (!s.step('无头 Chrome', err)) return
-  await c.send(c.session, 'Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }).catch(() => {})
-  await c.navigate(url).catch(() => {})
-  await c.waitLoaded()
+  await c.send(c.session, 'Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false })
   const p = new Page(c)
-
-  err = await attempt(() => p.waitJS(`return !!(window.__DSH_BOOT__?.entries ?? []).find((e) => e.id === '@precinct/quire') && !!document.getElementById('quire-editor-css')`, 30000))
-  if (!s.step('客户端模块：boot 清单里有 @precinct/quire，apply 已运行（样式已注入）', err)) {
-    await p.shot('web-fail-boot.png')
-    return
-  }
-
-  // Open the Session, the right Sidebar's files, then each file.
-  await dismissDialogs(p)
-  const open = opener(p)
+  const open = opener(c, host, root)
   err = await attempt(async () => {
-    await enterSession(p, '看一下这几个文件', 'ws')
     await open('预算.xlsx')
-    await p.waitJS(`return !!document.querySelector('.quire .qx-canvas') && document.querySelector('.qx-tab')?.textContent === '明细'`, 20000)
+    await p.waitJS(`return !!document.getElementById('quire-editor-css') && !!document.querySelector('.quire .qx-canvas') && document.querySelector('.qx-tab')?.textContent === '明细'`, 20000)
   })
-  if (!s.step('在会话的右侧栏打开 预算.xlsx，显示的是 Quire 编辑器', err)) {
+  if (!s.step('浏览器从宿主登记地址打开预算.xlsx，加载独立编辑器', err)) {
     await p.shot('web-fail-open.png')
     return
   }
@@ -212,7 +121,7 @@ async function suite (s, cleanup) {
   await presentation(s, p, ws, open)
   await objects(s, p, ws, open)
   await bigFiles(s, p, ws, open)
-  await pins(s, p, open, model)
+  await pins(s, p, open, model, host, index, root)
 
   for (const f of ['预算.xlsx', '季度报告.docx', '经营回顾.pptx']) keep(path.join(ws, f), 'web-' + f)
   const out = await verifyWithPython(ws)
@@ -460,7 +369,7 @@ async function documentSteps (s, p, ws, open) {
     await p.js(selectPara)
     await p.js(`const c = document.createElement('canvas'); c.width = 80; c.height = 40; const g = c.getContext('2d'); g.fillStyle = '#d33'; g.fillRect(0, 0, 80, 40); const b = await new Promise((r) => c.toBlob(r, 'image/png')); const dt = new DataTransfer(); dt.items.add(new File([b], 'red.png', { type: 'image/png' })); document.querySelector('.qd-page').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); return true`)
     await waitFile(docx, doc, (x) => count(x, '<w:drawing') === count(pics, '<w:drawing') + 1)
-    await p.waitJS(`const ps = [...document.querySelectorAll('.qd-page img.qd-img')]; return ps.length === 2 && ps.every((i) => i.src.startsWith('data:image/') && i.complete && i.naturalWidth > 0)`, 10000)
+    await p.waitJS(`const ps = [...document.querySelectorAll('.qd-page img.qd-img')]; return ps.length === 2 && ps.every((i) => new URL(i.src).pathname.endsWith('/api/quire/image') && i.complete && i.naturalWidth > 0)`, 10000)
   })
   s.step('文档：粘贴一张图片，插在当前段落后并保存进文件', err)
 
@@ -722,7 +631,7 @@ async function presentation (s, p, ws, open) {
     await waitFile(path.join(ws, '新建文档.docx'), 'word/document.xml', (x) => x.includes('w:body'))
     await p.waitJS(`return [...document.querySelectorAll('.qd-stxt')].some((n) => __q.vis(n) && n.textContent.includes('共 1 页'))`, 20000)
   })
-  s.step('通用：文件 › 新建 › 空白 Word 文档，写进工作区并在新标签里用 Quire 打开', err)
+  s.step('通用：文件 › 新建 › 空白 Word 文档，写进工作区并跳到新文件的 Quire 编辑页', err)
   await p.shot('web-new-docx.png')
 }
 
@@ -863,8 +772,8 @@ async function bigFiles (s, p, ws, open) {
 
 // ------------------------------------------------------------------- pins
 
-// Notes on spots in the files, as cards above the chat composer.
-async function pins (s, p, open, model) {
+// Notes on spots in the files, as cards above the editor.
+async function pins (s, p, open, model, host, index, ws) {
   let err = await attempt(async () => {
     await p.clickJS(`return __q.centre(__q.cur().querySelector('.q-btn.q-pin'))`)
     await p.waitJS(`return __q.cur().matches('.q-pinning') && !!__q.cur().querySelector('.q-pintip') && __q.cur().querySelector('.q-btn.q-pin').matches('.arm')`, 5000)
@@ -875,9 +784,9 @@ async function pins (s, p, open, model) {
     await p.shot('web-pin-box.png')
     await p.typeText('这页要点太笼统，补上数字')
     await p.key('Enter')
-    await p.waitJS(`const l = __q.pins(); return l.length === 1 && l[0].startsWith('大演示.pptx · 第 120 页 [s120.2]「') && l[0].endsWith('：这页要点太笼统，补上数字') && !__q.draft().includes('大演示') && document.querySelector('.qpd-pill')?.textContent.startsWith('1 条标注') && document.querySelector('.qpd-list').hidden && document.querySelector('.qpd-card .qpd-thumb')?.src.startsWith('data:image/') && __q.cur().querySelectorAll('.qp-pin').length === 1 && __q.cur().querySelector('.q-pin-n').textContent === '1' && !!__q.cur().querySelectorAll('.qp-thumb')[119].matches('.q-pinned')`, 10000)
+    await p.waitJS(`const l = __q.pins(); return l.length === 1 && l[0].startsWith('大演示.pptx · 第 120 页 [s120.2]「') && l[0].endsWith('：这页要点太笼统，补上数字') && document.querySelector('.qpd-pill')?.textContent.startsWith('1 条标注') && document.querySelector('.qpd-list').hidden && document.querySelector('.qpd-card .qpd-thumb')?.src.startsWith('data:image/') && __q.cur().querySelectorAll('.qp-pin').length === 1 && __q.cur().querySelector('.q-pin-n').textContent === '1' && !!__q.cur().querySelectorAll('.qp-thumb')[119].matches('.q-pinned')`, 10000)
   })
-  s.step('标注：点工具栏的「标注」进入框选，在第 120 页拖框框住文本框后写下问题，弹窗里带上框选区域的截图；回车后聊天框上方只多一个「1 条标注」胶囊，卡片「大演示.pptx · 第 120 页 [s120.2]「原文」：问题」连同截图收在胶囊里，聊天框文字不变；形状描上虚线框、缩略图带圆点', err)
+  s.step('标注：点工具栏的「标注」进入框选，在第 120 页拖框框住文本框后写下问题，弹窗里带上框选区域的截图；回车后编辑器上方只多一个「1 条标注」胶囊，卡片「大演示.pptx · 第 120 页 [s120.2]「原文」：问题」连同截图收在胶囊里，聊天框文字不变；形状描上虚线框、缩略图带圆点', err)
 
   err = await attempt(async () => {
     await open('长文档.docx')
@@ -945,7 +854,7 @@ async function pins (s, p, open, model) {
     await p.clickJS(`return __q.centre(__q.cur().querySelector('.q-pin-ok'))`)
     await p.waitJS(`const l = __q.pins(); return l.length === 3 && /^大表格\\.xlsx · 汇总!N2「[\\d,.]+」（公式 =SUM\\(B2:M2\\)）：华东合计和上月对不上$/.test(l[2]) && document.querySelector('.qpd-pill').textContent.startsWith('3 条标注') && document.querySelector('.qpd-list').hidden`, 10000)
   })
-  s.step('标注：表格单元格右键「标注问题…」，第三条写明 汇总!N2、显示的值和公式；三个文件的标注都收在聊天框上方的「3 条标注」胶囊里，不占地方', err)
+  s.step('标注：表格单元格右键「标注问题…」，第三条写明 汇总!N2、显示的值和公式；三个文件的标注都收在编辑器上方的「3 条标注」胶囊里，不占地方', err)
   await p.shot('web-pins.png')
 
   err = await attempt(async () => {
@@ -953,7 +862,7 @@ async function pins (s, p, open, model) {
     await p.clickJS(`const b = [...document.querySelectorAll('.q-menu button')].find((b) => b.textContent.startsWith('移除这个文件的标注')); return b && __q.centre(b)`)
     await p.waitJS(`return __q.pins().length === 2 && __q.cur().querySelector('.q-pin-n').hidden`, 10000)
   })
-  s.step('标注：从标注菜单移除这个表格的标注，聊天框上方剩下另外两张卡片，表格上的标记随之消失', err)
+  s.step('标注：从标注菜单移除这个表格的标注，编辑器上方剩下另外两张卡片，表格上的标记随之消失', err)
 
   // Open the pill, edit the first card's note, drop the second card, then send.
   err = err ?? await attempt(async () => {
@@ -974,24 +883,20 @@ async function pins (s, p, open, model) {
   let seen = ''
   let images = 0
   err = err ?? await attempt(async () => {
-    await p.clickJS(`return __q.centre(document.querySelector('[data-lexical-editor="true"]'))`)
-    await p.typeText('按标注改一下')
-    await p.key('Enter')
+    // Standalone editor has no composer. The fixture host performs the handoff.
+    const screenshots = await sendPins(host, index, ws, 'browser-annotations', '按标注改一下')
     await p.waitJS(`return !document.querySelector('.qpd') && !__q.cur().querySelector('.qp-pin')`, 30000)
-    for (const end = Date.now() + 30000; Date.now() < end; await sleep(300)) {
-      seen = model.prompt
-      images = model.images
-      if (seen.includes('按标注改一下')) break
-    }
+    seen = model.prompt
+    images = screenshots.filter(({ file, bytes }) => seen.includes(file) && isImage(bytes) && fs.readFileSync(file).equals(bytes)).length
     const want = '1. 大演示.pptx · 第 120 页 [s120.2]「'
     if (!seen.includes('按标注改一下') || !seen.includes(want) || !seen.includes('：要点改成三条，每条带数字') || seen.includes('写出具体百分点')) {
       throw new Error(`模型收到的内容不对：${JSON.stringify(seen)}`)
     }
-    if (images !== 1 || !seen.includes('（下面是这处的截图）')) {
-      throw new Error(`模型应收到 1 张标注截图，实际 ${images} 张：${JSON.stringify(seen)}`)
+    if (images !== 1 || !seen.includes('（框选区域截图：')) {
+      throw new Error(`模型应收到 1 个可读的标注截图路径，实际 ${images} 张：${JSON.stringify(seen)}`)
     }
   })
   const sent = seen.split('\n').filter((l) => l.startsWith('1. 大演示.pptx')).pop() ?? ''
-  s.step(`发送：在聊天框输入「按标注改一下」回车，卡片和编辑器里的标记随即清空；模型在同一轮收到这句话、附带的标注 ${JSON.stringify(sent)} 和 ${images} 张框选截图，删掉的那条没有发出`, err)
+  s.step(`宿主把「按标注改一下」和待发标注交给 Index 后，卡片和编辑器标记清空；模型在同一轮收到这句话、附带的标注 ${JSON.stringify(sent)} 和 ${images} 个框选截图路径，删掉的那条没有发出`, err)
   await p.shot('web-pins-sent.png')
 }

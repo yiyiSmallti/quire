@@ -1,4 +1,0 @@
-# The engine probe of quire's end-to-end run: one tool, engine_call.
-- insert:
-    - id: quire-engine-probe
-      name: '@precinct/quire-engine-probe'

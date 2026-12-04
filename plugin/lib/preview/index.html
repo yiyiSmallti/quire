@@ -27,16 +27,13 @@ body{display:flex;flex-direction:column;background:#fff;color:#1f2328;font:13px/
 #qv-pins .qpd-list{position:absolute;top:100%;left:0;z-index:60;width:min(360px,calc(100vw - 20px));margin-top:4px;padding:6px;box-sizing:border-box;border:1px solid #e3e5e8;border-radius:12px;background:#fff;box-shadow:0 12px 32px rgba(0,0,0,.18)}
 #editor{flex:1;min-height:0;display:flex;flex-direction:column}
 #editor>.quire-host{flex:1;min-height:0}
-/* Read-only here, and said so above: the editor's own banner, and what
-   prints its plain page, stay out. */
-.quire .q-banner{display:none}
-.quire .q-btn[title^="打印"],.quire .q-btn[title^="打开打印对话框"]{display:none}
+.quire.q-readonly .q-btn[title^="打印"],.quire.q-readonly .q-btn[title^="打开打印对话框"]{display:none}
 </style>
 </head>
 <body>
 <div id="qv-bar">
-  <span id="qv-note">只读预览 · 示意分页，页眉页脚按最后一节显示，表格里的图不显示，页码以 Word 为准</span>
-  <button id="qv-word" type="button">用 Word 打开</button>
+  <span id="qv-note">文档预览与编辑 · 示意分页，页眉页脚按最后一节显示，表格里的图不显示，页码以 Word 为准</span>
+  <button id="qv-word" type="button">用默认应用打开</button>
   <div id="qv-off" hidden>预览已断开，说「打开预览」重开</div>
   <div id="qv-msg"></div>
   <div id="qv-waiting" hidden><div id="qv-pins"></div><span id="qv-pins-label"></span></div>

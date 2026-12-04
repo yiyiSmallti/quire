@@ -1,5 +1,5 @@
-// A plugin that is not quire uses quire's Word engine. Real dsh runs with
-// two packages: quire itself, and a probe that carries a copy of the engine
+// A plugin that is not quire uses quire's Word engine. Real Index runs with
+// two packages: quire itself, and an MCP consumer that carries a copy of the engine
 // files (as a plugin built on the engine would) and calls readDocx,
 // docxUiModel, editDocx and editDocxUi on a tender document written in raw
 // WordprocessingML. A fake model drives both. Every check carries the
@@ -9,9 +9,12 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import {
-  Cleanup, Dsh, E2E, EVEN, ODD, ROOT, badXml, check, clip, findDsh, keep, packDir, packPlugin, plainModel, png,
-  quireTools, run, shortTemp, startModel, tail, unzip, which, zipPart
+  Cleanup, E2E, EVEN, ODD, badXml, check, clip, keep, plainModel, png,
+  quickLookBlocked, quireTools, run, runQuickLook, shortTemp, tail, unzip, which, zipPart
 } from './harness.mjs'
+
+import { pack, startModel, turn as indexTurn } from './index-runtime.mjs'
+import { workspace } from './host.mjs'
 
 // ------------------------------------------------------------ reading XML
 
@@ -98,7 +101,7 @@ function sectionsOf (doc) {
 // Quick Look shows for it.
 async function quickLook (work, file) {
   const dir = fs.mkdtempSync(path.join(work, 'ql-'))
-  await run({}, work, 'qlmanage', ['-p', '-o', dir, file])
+  await runQuickLook(work, ['-p', '-o', dir, file])
   return fs.readFileSync(path.join(dir, path.basename(file) + '.qlpreview', 'Preview.html'), 'utf8')
 }
 
@@ -126,28 +129,23 @@ export async function engine (rep) {
 }
 
 async function suite (s, cleanup) {
-  const dshBin = findDsh()
-  if (!dshBin) {
-    s.step('找到 dsh', new Error('PATH 上没有 dsh，也没设 QUIRE_E2E_DSH'))
-    return
-  }
   const work = shortTemp(cleanup)
-  const d = new Dsh(dshBin, work)
-  const lib = path.join(ROOT, 'plugin', 'lib')
-
-  // The probe package: this run's plugin plus the engine files, copied the
-  // way a plugin built on the engine copies them at build time.
-  const copied = [...imports(lib, 'docx.js')].sort()
+  let lib
+  let packages
+  let copied = []
   let err = null
   try {
-    const stage = path.join(work, 'probe')
-    fs.cpSync(path.join(E2E, 'probe'), stage, { recursive: true })
-    fs.mkdirSync(path.join(stage, 'lib', 'engine'))
-    for (const f of copied) fs.copyFileSync(path.join(lib, f), path.join(stage, 'lib', 'engine', f))
-    const got = await d.install('quire-engine', packPlugin(work), packDir(stage, path.join(work, 'probe.tgz')))
-    err = check(got.dump.includes('id: quire') && got.dump.includes('@precinct/quire-engine-probe'), 'the profile lacks quire or the probe')
+    const quire = await pack(work)
+    lib = quire.lib
+    copied = [...imports(lib, 'docx.js')].sort()
+    const stage = path.join(work, 'engine-consumer')
+    fs.cpSync(path.join(E2E, 'fixtures', 'engine-consumer'), stage, { recursive: true })
+    const engine = path.join(stage, 'engine')
+    fs.mkdirSync(engine)
+    for (const file of copied) fs.copyFileSync(path.join(lib, file), path.join(engine, file))
+    packages = [quire, await pack(work, stage)]
   } catch (e) { err = e }
-  if (!s.step('装进真实 dsh：quire 包，加一个带着引擎文件拷贝的探针插件', err, `拷进探针的引擎文件：${copied.join('、')}`)) return
+  if (!s.step('打包 Quire 和独立的 MCP 引擎调用方', err, `随调用方打包的引擎文件：${copied.join('、')}`)) return
 
   // The workspace: the tender, the pictures, and copies for the Agent's tools to edit in place.
   const ws = path.join(work, 'ws')
@@ -178,11 +176,11 @@ async function suite (s, cleanup) {
   // turn runs a script and files the results of engine calls under their names.
   const turn = async (name, script, session) => {
     const m = await startModel(cleanup, script)
-    const t = await d.turn('quire-engine', ws, m, name, session)
+    const t = await indexTurn(work, workspace('engine', ws), m, cleanup, packages, name, session)
     const res = m.results
     let e = t.err
-    if (!e && res.length < script.length) e = new Error(`只有 ${res.length} 个工具结果；dsh stderr：${tail(t.stderr, 8)}`)
-    if (e) console.error('dsh stderr: ' + tail(t.stderr, 40))
+    if (!e && res.length < script.length) e = new Error(`只有 ${res.length} 个工具结果；Index stderr：${tail(t.stderr, 8)}`)
+    if (e) console.error('Index stderr: ' + tail(t.stderr, 40))
     let b = 0
     script.forEach((c, i) => {
       if (c.name !== 'engine_call' || !res[i]) return
@@ -960,20 +958,21 @@ async function suite (s, cleanup) {
   if (mac) {
     const failedToOpen = []
     for (const f of made) {
+      if (quickLookBlocked()) break
       try { if (!(await quickLook(work, at(f))).includes('<body')) failedToOpen.push(f) } catch { failedToOpen.push(f) }
     }
-    s.step('Quick Look 打得开写出的每个文件', check(!failedToOpen.length, failedToOpen.join(' ')), `${made.length} 个文件`)
+    s.step('Quick Look 打得开写出的每个文件', quickLookBlocked() ?? check(!failedToOpen.length, failedToOpen.join(' ')), `${made.length} 个文件`)
     const dir = path.join(work, 'thumbs')
     fs.mkdirSync(dir)
     const shots = []
     for (const [f, name] of [['tender.docx', 'engine-ql-tender.png'], ['d-main.docx', 'engine-ql-delete.png']]) {
       try {
-        await run({}, ws, 'qlmanage', ['-t', '-s', '900', '-o', dir, f])
+        await runQuickLook(ws, ['-t', '-s', '900', '-o', dir, f])
         keep(path.join(dir, f + '.png'), name)
         shots.push(name)
       } catch {}
     }
-    s.appendix += '\nQuick Look 画出的第一页：夹具本身，和删掉格式章以外的内容之后（页眉还在，标题的自动编号从「第三章」变成了「第一章」，Word 里也会这样重新数）。\n' + shots.map((n) => `\n![${n}](${n})\n`).join('')
+    if (shots.length) s.appendix += '\nQuick Look 画出的第一页：夹具本身，和删掉格式章以外的内容之后（页眉还在，标题的自动编号从「第三章」变成了「第一章」，Word 里也会这样重新数）。\n' + shots.map((n) => `\n![${n}](${n})\n`).join('')
   }
   for (const [f, name] of [['tender.docx', 'engine-tender.docx'], ['d-main.docx', 'engine-delete.docx'], ['r-paras.docx', 'engine-cell.docx'], ['p-swap.docx', 'engine-pictures.docx'], ['read-full.txt', 'engine-read-full.txt']]) keep(at(f), name)
   s.appendix += '\n夹具和几个结果留在报告目录里：`engine-tender.docx`（夹具）、`engine-delete.docx`（删掉格式章以外的内容）、`engine-cell.docx`（整格写入）、`engine-pictures.docx`（插图和换图之后）、`engine-read-full.txt`（全读的文字）。\n'
