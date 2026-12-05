@@ -688,24 +688,38 @@ class Workbook {
     }
     const names = this.names()
     const bounds = new Map()
+    // One set of functions for the whole recalculation (name lookup per
+    // sheet); only the position changes from cell to cell.
+    const has = (name) => !!sheetOf(name)
+    const cellFn = (name, r, c) => valueOf(sheetOf(name), r, c)
+    const boundsFn = (name) => {
+      // Cells are not added during a recalculation: one scan per sheet.
+      const sh = sheetOf(name)
+      let b = bounds.get(sh)
+      if (!b) { b = sh.bounds(); bounds.set(sh, b) }
+      return { ...b }
+    }
+    const nameFns = new Map()
+    const nameFn = (sh) => {
+      let fn = nameFns.get(sh)
+      if (!fn) {
+        fn = (n) => {
+          const u = String(n).toLowerCase()
+          const idx = this.sheets.indexOf(sh.info)
+          return (names.find((d) => d.name.toLowerCase() === u && d.sheet === idx) ?? names.find((d) => d.name.toLowerCase() === u && d.sheet === undefined))?.ref
+        }
+        nameFns.set(sh, fn)
+      }
+      return fn
+    }
     const env = (sh, r, c) => ({
       sheet: sh.info.name,
       at: { r, c },
-      name: (n) => {
-        const u = String(n).toLowerCase()
-        const idx = this.sheets.indexOf(sh.info)
-        return (names.find((d) => d.name.toLowerCase() === u && d.sheet === idx) ?? names.find((d) => d.name.toLowerCase() === u && d.sheet === undefined))?.ref
-      },
-      has: (name) => !!sheetOf(name),
-      cell: (name, r, c) => valueOf(sheetOf(name), r, c),
+      name: nameFn(sh),
+      has,
+      cell: cellFn,
       range: rangeOf,
-      bounds: (name) => {
-        // Cells are not added during a recalculation: one scan per sheet.
-        const sh = sheetOf(name)
-        let b = bounds.get(sh)
-        if (!b) { b = sh.bounds(); bounds.set(sh, b) }
-        return { ...b }
-      }
+      bounds: boundsFn
     })
     for (const sh of sheets.values()) {
       for (const [key, cell] of sh.cells) {
@@ -744,6 +758,20 @@ class Workbook {
 
 // ------------------------------------------------------------- sheet
 
+// canonicalCol returns the column of ref when ref is exactly
+// cellName(row, column) for the row whose number reads rs, else 0.
+function canonicalCol (ref, rs) {
+  let i = 0
+  let c = 0
+  for (; i < 3 && i < ref.length; i++) {
+    const ch = ref.charCodeAt(i)
+    if (ch < 65 || ch > 90) break
+    c = c * 26 + ch - 64
+  }
+  if (!i || ref.length - i !== rs.length || !ref.endsWith(rs)) return 0
+  return c
+}
+
 // Sheet.cells is keyed by one number per cell, row * 32768 + column (a
 // reference has at most three column letters, ZZZ = 18278), so a lookup
 // builds no string.
@@ -767,13 +795,20 @@ class Sheet {
     let rn = 0
     for (const row of kids(this.data, 'row')) {
       rn = row.attrs.r ? +row.attrs.r : rn + 1
-      row.attrs.r = String(rn)
+      const rs = String(rn)
+      row.attrs.r = rs
       this.rows.set(rn, row)
       let cn = 0
       for (const c of kids(row, 'c')) {
-        const p = c.attrs.r ? parseCell(c.attrs.r) : { r: rn, c: cn + 1 }
-        cn = p.c
-        c.attrs.r = cellName(rn, cn)
+        // Most refs are already what cellName would write (column letters
+        // and this row's number): read the column without a regex.
+        const known = c.attrs.r ? canonicalCol(c.attrs.r, rs) : 0
+        if (known) cn = known
+        else {
+          const p = c.attrs.r ? parseCell(c.attrs.r) : { r: rn, c: cn + 1 }
+          cn = p.c
+          c.attrs.r = cellName(rn, cn)
+        }
         this.cells.set(cellKey(rn, cn), c)
       }
     }
