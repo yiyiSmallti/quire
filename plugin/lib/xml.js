@@ -185,6 +185,17 @@ export function path (node, ...names) {
   return cur
 }
 
+// ensure returns the child named name, appending it (or inserting it in
+// order) when missing.
+export function ensure (node, name, order) {
+  let c = child(node, name)
+  if (!c) {
+    c = el(name)
+    insertOrdered(node, c, order)
+  }
+  return c
+}
+
 // insertOrdered puts kid among node's children before the first sibling
 // whose name comes later in order (OOXML schemas fix element order).
 export function insertOrdered (node, kid, order) {
@@ -219,3 +230,5 @@ export function clone (node) {
   if (node.raw !== undefined) return { raw: node.raw }
   return { name: node.name, attrs: { ...node.attrs }, kids: node.kids.map(clone) }
 }
+
+export const esc = escText

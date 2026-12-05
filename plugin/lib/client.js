@@ -7647,7 +7647,6 @@
         this.push(op, { quiet: true })
       }
 
-
       key (e) {
         if (this.crop) {
           if (e.key === 'Enter') { e.preventDefault(); this.endCrop(true) } else if (e.key === 'Escape') { e.preventDefault(); this.endCrop(false) }
