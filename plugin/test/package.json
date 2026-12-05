@@ -1,0 +1,12 @@
+{
+  "name": "@precinct/quire-prop-tests",
+  "private": true,
+  "description": "Property tests for the bugs fixed in quire (docs/property-tests.md); not part of the published package",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "fast-check": "^4.3.0"
+  }
+}
