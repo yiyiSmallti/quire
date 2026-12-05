@@ -7647,7 +7647,6 @@
         this.push(op, { quiet: true })
       }
 
-      commitBox (n, b) { this.commitItem(n.dataset.k, b) }
 
       key (e) {
         if (this.crop) {
