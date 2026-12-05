@@ -114,7 +114,9 @@ const runShape = fc.record({
   items: fc.array(fc.oneof(fc.constant('tab'), fc.integer({ min: 1, max: 3 })), { minLength: 1, maxLength: 5 })
 })
 const paraShape = fc.array(runShape, { minLength: 1, maxLength: 3 }).filter((rs) => rs.some((r) => r.items.some((x) => x !== 'tab')))
-const LETTERS = 'abcdefghijklmnopqrstuvwxyz0123456789'
+// Every generated letter is distinct, so a match is found only where it was
+// taken. A paragraph uses at most 3 runs × 5 texts × 3 letters = 45 of them.
+const LETTERS = 'abcdefghijklmnopqrstuvwxyz0123456789αβγδεζηθικλμνξοπρστυφχψω'
 function build (runs) {
   let next = 0
   const tokens = [] // { ch, u, run }
