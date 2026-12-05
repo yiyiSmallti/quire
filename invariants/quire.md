@@ -31,8 +31,8 @@ npm run cex     # cex/*.invariant-cex.test.mjs：反例，预期失败
 | QF-3 | 引用全在 ≥1 范围内时 `shift(shift(f,dr,dc),-dr,-dc) = f` | formula.js:71 | fast-check | 仅测试未证伪 | 同上 | — |
 | QS-1 | 插入 n 行/列再删掉，office_read 看到的整张表不变（正向区间） | xlsx.js:1251,2706 | fast-check，走 createXlsx/editXlsx/readXlsx | 仅测试未证伪 | test/xlsx.invariant.test.mjs | — |
 | QS-2 | rename_sheet 再改回原名，公式与结果不变 | xlsx.js:1238,2763 | fast-check | 仅测试未证伪 | 同上 | — |
-| QS-3 | 删掉与区间无关的行时，反向区间 `A3:A2` 与 `A2:A3` 一样平移 | xlsx.js:2698,2732 | 定点 | **反例** | cex/xlsx.invariant-cex.test.mjs | 变成 `=SUM(#REF!)`（C6） |
-| QS-4 | office_read 用常规格式显示的数要么等于存的数（15 位内），要么是科学计数法 | xlsx.js:95 | 定点 | **反例** | 同上 | 123456789012 显示成 123456789010（C7） |
+| QS-3 | 删掉与区间无关的行时，反向区间 `A3:A2` 与 `A2:A3` 一样平移 | xlsx.js:2698,2732 | 定点 | 已修复（反例测试转正） | test/xlsx-fixed.invariant.test.mjs | 曾：变成 `=SUM(#REF!)`（C6） |
+| QS-4 | office_read 用常规格式显示的数要么等于存的数（15 位内），要么是科学计数法 | xlsx.js:95 | 定点 | 已修复（反例测试转正） | test/xlsx-fixed.invariant.test.mjs | 曾：123456789012 显示成 123456789010（C7） |
 | QP-1 | `confined(root,p)` 返回的路径，其最长已存在前缀的真实路径在 `real(root)` 内（含符号链接、悬空链接、`..`） | files.js:10,24 | fast-check，真实临时目录树 | 仅测试未证伪 | test/files.invariant.test.mjs | — |
 | QP-2 | 拒绝时的错误类型统一 | files.js:24 | 观察 | 仅测试未证伪（说明） | 同上 | 经文件符号链接时抛 realpath 的 ENOTDIR 而非“outside the workspace”；仍是拒绝，无害 |
 | QP-3 | makeIO.write 不在 root 之外创建或修改任何文件 | files.js:33-56 | fast-check | 仅测试未证伪 | 同上 | — |
@@ -96,11 +96,13 @@ npm run cex     # cex/*.invariant-cex.test.mjs：反例，预期失败
 - 实际：`| 4 | 0 |  | =SUM(#REF!) → #REF! | =SUM(A1:A2) → 3 |`；期望：`=SUM(A2:A1) → 3`（或规范化为 A1:A2）。写回文件的公式被破坏。
 - 原因：moveRefs（xlsx.js:2698,2732）假设 lo ≤ hi。
 - 建议：平移前先把区间两端规范化为左上、右下。
+- **已修复**：moveRefs（公式）与 moveRange（合并单元格、超链接等的 ref 属性）在平移前把反向的两端交换成 lo ≤ hi，平移后再换回，保持原写法：`=SUM(A3:A2)` 删第 1 行后为 `=SUM(A2:A1)`。测试转正：test/xlsx-fixed.invariant.test.mjs。
 
 ### C7 常规格式把大数显示成另一个定点数（QS-4）— 影响：中
 - 输入：单元格值 123456789012。实际：office_read 显示 `123456789010`（另有 9007199254740992 → `9007199254700000`，1234567890123.5 → `1234567890100`）。期望：显示原数，或用科学计数法表明是近似（Excel 的常规格式两者之一）。模型据此读到的是错误的数字。
 - 原因：xlsx.js:95 `fmtGeneral(+v.toPrecision(11))` 后按定点输出。
 - 建议：舍入到 11 位有效数字后若整数位超过 11 位则改用科学计数法，或直接显示 15 位精度。
+- **已修复**：常规格式舍入到 11 位有效数字后，绝对值 ≥ 1e11（整数位超过 11 位）时改用科学计数法（与 JS 对 ≥ 1e21 的写法一致，如 `1.2345678901e+11`），11 位以内的显示不变。只影响 office_read 等的显示文本，不改存储的值。测试转正：同上。
 
 ### C8 注册等待期间正常停止，边车以退出码 1 结束（QL-7）— 影响：低
 - 步骤（TLC 轨迹，真实代码复现）：hello → 边车发出 preview.register → 宿主在回答之前发 SIGTERM。

@@ -92,7 +92,13 @@ export function formatValue (v, code) {
   if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE'
   if (isErr(v)) return v.error
   if (typeof v === 'string') return v
-  if (!code || code === 'General') return fmtGeneral(+v.toPrecision(11))
+  if (!code || code === 'General') {
+    // General shows at most 11 significant digits. A number with more than
+    // 11 integer digits would print as a different whole number (123456789012
+    // as 123456789010), so show it in scientific notation, as Excel does.
+    const r = +v.toPrecision(11)
+    return Math.abs(r) >= 1e11 ? r.toExponential() : fmtGeneral(r)
+  }
   const sections = splitSections(code)
   let sec = sections[0]
   let val = v
@@ -2691,12 +2697,17 @@ function moveRange (ref, axis, at, count) {
   const del = count < 0 ? -count : 0
   let lo = axis === 'r' ? p.r : p.c
   let hi = axis === 'r' ? q.r : q.c
+  // A reversed range (A3:A2) is the same range as A2:A3: move it as such and
+  // keep the order it was written in.
+  const rev = lo > hi
+  if (rev) [lo, hi] = [hi, lo]
   if (count > 0) { if (lo >= at) lo += count; if (hi >= at) hi += count } else {
     const dlo = at; const dhi = at + del - 1
     if (lo > dhi) lo -= del; else if (lo >= dlo) lo = dlo
     if (hi > dhi) hi -= del; else if (hi >= dlo) hi = dlo - 1
     if (hi < lo) return null
   }
+  if (rev) [lo, hi] = [hi, lo]
   const P = axis === 'r' ? { r: lo, c: p.c } : { r: p.r, c: lo }
   const Q = axis === 'r' ? { r: hi, c: q.c } : { r: q.r, c: hi }
   return b === undefined && lo === hi ? cellName(P.r, P.c) : `${cellName(P.r, P.c)}:${cellName(Q.r, Q.c)}`
@@ -2724,6 +2735,10 @@ function moveRefs (src, sheet, home, axis, at, count) {
     const vals = ends.map(idx)
     if (vals.some((x) => x === undefined)) return t.text // whole rows/columns on the other axis
     let lo = vals[0]; let hi = vals[vals.length - 1]
+    // A reversed range (A3:A2) is the same range as A2:A3: move it as such
+    // and keep the order it was written in.
+    const rev = lo > hi
+    if (rev) [lo, hi] = [hi, lo]
     if (count > 0) { if (lo >= at) lo += count; if (hi >= at) hi += count } else {
       const dlo = at; const dhi = at + del - 1
       if (ends.length === 1) { if (lo >= dlo && lo <= dhi) return '#REF!'; if (lo > dhi) lo -= del; hi = lo } else {
@@ -2732,6 +2747,7 @@ function moveRefs (src, sheet, home, axis, at, count) {
         if (hi < lo) return '#REF!'
       }
     }
+    if (rev) [lo, hi] = [hi, lo]
     const out = ends.length === 1 ? [set(ends[0], lo)] : [set(ends[0], lo), set(ends[ends.length - 1], hi)]
     return prefix + out.map((e) => `${e.ca}${e.col ?? ''}${e.ra}${e.row ?? ''}`).join(':')
   }).join('')
