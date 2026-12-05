@@ -18,9 +18,9 @@ npm run cex     # cex/*.invariant-cex.test.mjs：反例，预期失败
 |---|---|---|---|---|---|---|
 | QX-1 | `parse(serialize(t))` 等于 `norm(t)`（文本/属性值经 xmlSafe，相邻文本合并，空文本丢弃） | plugin/lib/xml.js:32,146 | fast-check，深度 3 的随机树 | 仅测试未证伪 | test/xml.invariant.test.mjs | — |
 | QX-2 | serialize 的输出不含 XML 1.0 不允许的字符 | xml.js:123,128 | fast-check | 仅测试未证伪 | 同上 | — |
-| QX-3 | parse 对任意输入都在有限步内返回或抛 XmlError | xml.js:65,70 | 定点输入，隔离子进程加 3 s 超时 | **反例** | cex/xml.invariant-cex.test.mjs | `<r><a/` 等截断标签死循环（见 C1） |
-| QX-4 | parse 只抛 XmlError | xml.js:24 | 定点 | **反例** | 同上 | `&#x110000;` 抛 RangeError（见 C2） |
-| QX-5 | office_read 对损坏的 .docx 在有限时间内回错误 | tools.js → docx.js:701 → xml.js | 真实 MCP 子进程 | **反例** | 同上 | 截断的 document.xml 让工具调用永不返回（C1） |
+| QX-3 | parse 对任意输入都在有限步内返回或抛 XmlError | xml.js:65,70 | 定点输入，隔离子进程加 3 s 超时 | 已修复（反例测试转正） | test/xml-fixed.invariant.test.mjs | 曾：`<r><a/` 等截断标签死循环（见 C1） |
+| QX-4 | parse 只抛 XmlError | xml.js:24 | 定点 | 已修复（反例测试转正） | test/xml-fixed.invariant.test.mjs | 曾：`&#x110000;` 抛 RangeError（见 C2） |
+| QX-5 | office_read 对损坏的 .docx 在有限时间内回错误 | tools.js → docx.js:701 → xml.js | 真实 MCP 子进程 | 已修复（反例测试转正） | test/xml-fixed.invariant.test.mjs | 曾：截断的 document.xml 让工具调用永不返回（C1） |
 | QZ-1 | `readZip(writeZip(E)) ≡ E`（顺序、重名、UTF-8 名、任意内容） | zip.js:26,66 | fast-check | 仅测试未证伪 | test/zip.invariant.test.mjs | — |
 | QZ-2 | crc32 与 zlib.crc32 一致 | zip.js:17 | fast-check | 仅测试未证伪 | 同上 | — |
 | QZ-3 | readZip 对任何输入要么返回要么抛 ZipError | zip.js:26-60 | 定点 | **反例** | cex/zip.invariant-cex.test.mjs | 中央目录偏移越界抛 RangeError（C3） |
@@ -42,7 +42,7 @@ npm run cex     # cex/*.invariant-cex.test.mjs：反例，预期失败
 | QM-3 | ALCOVE_READ_ONLY=1 时，readOnlyHint=false 的每个工具都失败且不落盘 | mcp.mjs:48 | 8 个写工具穷举 | **已证明**（有限集穷举） | 同上 | — |
 | QM-4 | 每个带 id 的请求恰好得到一个同 id 的响应 | rpc.mjs:25-43 | fast-check 并发乱序 | 仅测试未证伪 | 同上 | — |
 | QM-5 | 任意字符串（含 U+2028/2029、多字节被拆分）经 rpcPeer 原样往返 | rpc.mjs:10-23 | fast-check | 仅测试未证伪 | 同上 | — |
-| QM-6 | 某个 tools/call 进行中或被取消后，服务器仍在有限时间内回答 ping | mcp.mjs:38 | 真实子进程 | **反例** | cex/mcp.invariant-cex.test.mjs | 解析死循环占满事件循环，取消无效（C1） |
+| QM-6 | 某个 tools/call 进行中或被取消后，服务器仍在有限时间内回答 ping | mcp.mjs:38 | 真实子进程 | 已修复（反例测试转正） | test/mcp-fixed.invariant.test.mjs | 曾：解析死循环占满事件循环，取消无效（C1） |
 | QO-1 | createDocx(纯文本段落) → readDocx 逐段返回原文 | docx.js:701,774 | fast-check | 仅测试未证伪 | test/office.invariant.test.mjs | — |
 | QO-2 | createPptx(标题+要点) → readPptx 返回原标题与原要点 | pptx.js:459,887 | fast-check | 仅测试未证伪 | 同上 | — |
 | QO-3 | 生成包内每个 XML 部件可解析，解析/序列化稳定 | xml.js、zip.js | 定点 | 仅测试未证伪 | 同上 | — |
@@ -69,10 +69,12 @@ npm run cex     # cex/*.invariant-cex.test.mjs：反例，预期失败
 - 期望：抛 `XmlError('unterminated tag')`，office_read 回“文件损坏”。
 - 复现：`node --test cex/xml.invariant-cex.test.mjs`、`node --test cex/mcp.invariant-cex.test.mjs`。
 - 建议：两处 `indexOf('>')` 返回 -1 时抛 XmlError；另可让 parse 在每轮检查 `i` 严格递增。
+- **已修复**：结束标签（xml.js:72）与开始标签（xml.js:102）的 `indexOf('>')` 为 -1 时抛 `XmlError`（`unterminated closing tag` / `unterminated tag <名>`）。此后每个分支都令 `i` 严格大于本轮的 `lt ≥ i`，循环必然终止。测试转正：test/xml-fixed.invariant.test.mjs、test/mcp-fixed.invariant.test.mjs。
 
 ### C2 越界字符引用抛 RangeError（QX-4）— 影响：低
 - 输入：`<r>&#x110000;</r>`。实际：`String.fromCodePoint` 抛 `RangeError: Invalid code point 1114112`（xml.js:24 只检查 `Number.isFinite`）。期望：XmlError。
 - 建议：`n <= 0x10FFFF` 且不在代理区时才转换，否则抛 XmlError。
+- **已修复**：`n > 0x10FFFF` 时抛 `XmlError('invalid character reference …')`。代理区（`&#xD800;` 等）没有收紧：它原来不抛错，收紧会让以前能打开的（不规范的）文件打不开，且不在 QX-4 的范围内。测试转正：test/xml-fixed.invariant.test.mjs。
 
 ### C3 中央目录偏移越界抛 RangeError（QZ-3）— 影响：低
 - 输入：`writeZip([{name:'a.xml',data:'<a/>'}])` 后把 EOCD 的中央目录偏移改为 `文件长 + 100`。实际：`RangeError: The value of "offset" is out of range`。期望：ZipError。

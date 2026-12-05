@@ -1,5 +1,5 @@
-// 反例（会失败）：一个损坏的文件让整个 MCP 服务器失去响应，取消通知也无效。
-// 运行：cd invariants && node --test cex/mcp.invariant-cex.test.mjs
+// 已修复的反例（C1）：一个损坏的文件曾让整个 MCP 服务器失去响应，取消通知也无效。
+// 运行：cd invariants && node --test test/mcp-fixed.invariant.test.mjs
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
