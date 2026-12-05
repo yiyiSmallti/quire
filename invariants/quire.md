@@ -8,11 +8,11 @@
 ```sh
 cd invariants && npm ci
 npm test        # test/*.invariant.test.mjs：应当全部通过
-npm run cex     # cex/*.invariant-cex.test.mjs：反例，预期失败
+npm run cex     # cex/*.invariant-cex.test.mjs：尚未修复的反例，预期失败（C1–C8 均已修复并转入 test/，目前为空）
 # TLA+：见 proofs/quire/README.md
 ```
 
-状态取值：**已证明**（有限域穷举、TLC 穷举、或算术证明）、**仅测试未证伪**（fast-check 随机测试或定点测试通过）、**反例**（在真实代码上复现）。
+状态取值：**已证明**（有限域穷举、TLC 穷举、或算术证明）、**仅测试未证伪**（fast-check 随机测试或定点测试通过）、**反例**（在真实代码上复现）、**已修复（反例测试转正）**（反例已修复，原反例测试移入 test/ 并通过）。
 
 | 编号 | 陈述 | 出处（文件:行） | 方法 | 状态 | 证据 | 反例摘要 |
 |---|---|---|---|---|---|---|
@@ -57,7 +57,7 @@ npm run cex     # cex/*.invariant-cex.test.mjs：反例，预期失败
 | QL-4 | 宿主拒绝或不答时预览关闭、退出码 1 | sidecar.mjs:20-26 | 同上 | **已证明**（模型）/ 测试通过 | 同上 | — |
 | QL-5 | hello 之前 stdin 结束：退出且从不注册 | sidecar.mjs:15 | 真实子进程 | 仅测试未证伪 | test/sidecar.invariant.test.mjs | — |
 | QL-6 | hello 与 stdin 结束同批到达：不注册，不悬挂 | sidecar.mjs:15,18 | 真实子进程 | 仅测试未证伪 | 同上 | — |
-| QL-7 | 宿主未出错时，正常停止的退出码为 0 | sidecar.mjs:20-26,34 | TLC（Sidecar_cex.cfg）+ 真实子进程 | **反例** | cex/sidecar.invariant-cex.test.mjs | 注册等待期间 SIGTERM → 退出码 1（C8） |
+| QL-7 | 宿主未出错时，正常停止的退出码为 0 | sidecar.mjs:20-26,34 | TLC（Sidecar_cex.cfg 复现，SidecarFixed.cfg 修复后穷举）+ 真实子进程 | 已修复（反例测试转正） | test/sidecar-fixed.invariant.test.mjs；proofs/quire/SidecarFixed.tla | 曾：注册等待期间 SIGTERM → 退出码 1（C8） |
 
 “已证明（模型）”指 TLA+ 模型上的穷举，模型与代码的对应关系见 proofs/quire/README.md；真实代码上相应的是“仅测试未证伪”。
 
@@ -67,7 +67,7 @@ npm run cex     # cex/*.invariant-cex.test.mjs：反例，预期失败
 - 最小输入：`parse('<r><a/')`；也可 `<r><a b="1"/`、`<r><ab></abX`。
 - 实际：不返回。`xml.js:65,70` 的 `end = src.indexOf('>', lt)` 为 -1 时 `i = end + 1 = 0`，回到文档开头重新解析。经 office_read 读一个 document.xml 被截断的 .docx，同步循环占满事件循环：这个工具调用永不返回，`notifications/cancelled` 也无法打断，之后的 ping 等一切请求都没有回答。
 - 期望：抛 `XmlError('unterminated tag')`，office_read 回“文件损坏”。
-- 复现：`node --test cex/xml.invariant-cex.test.mjs`、`node --test cex/mcp.invariant-cex.test.mjs`。
+- 复现（修复前）：`node --test cex/xml.invariant-cex.test.mjs`、`node --test cex/mcp.invariant-cex.test.mjs`；现为 test/xml-fixed.invariant.test.mjs、test/mcp-fixed.invariant.test.mjs。
 - 建议：两处 `indexOf('>')` 返回 -1 时抛 XmlError；另可让 parse 在每轮检查 `i` 严格递增。
 - **已修复**：结束标签（xml.js:72）与开始标签（xml.js:102）的 `indexOf('>')` 为 -1 时抛 `XmlError`（`unterminated closing tag` / `unterminated tag <名>`）。此后每个分支都令 `i` 严格大于本轮的 `lt ≥ i`，循环必然终止。测试转正：test/xml-fixed.invariant.test.mjs、test/mcp-fixed.invariant.test.mjs。
 
@@ -109,6 +109,7 @@ npm run cex     # cex/*.invariant-cex.test.mjs：反例，预期失败
 - 实际：`stop()` 调用 `host.close()`，等待中的调用被 reject，catch 分支置 `process.exitCode = 1` 并打印 `quire sidecar: Host channel closed`。期望：退出码 0、不打印错误。
 - 影响评估：Alcove 的 sidecar 管理器在 `stopping` 时把退出视为预期（precinct-alcove internal/plugins/sidecar/manager.go:338），不会计为崩溃；只是日志里多一条误导性错误，其他宿主可能误判。
 - 建议：catch 分支开头 `if (stopped) return`。
+- **已修复**：照建议在 catch 分支开头 `if (stopped) return`（stop() 已关预览、通道与 stdin）。宿主拒绝或超时（未停止）仍以 1 退出（QL-4 不变）。测试转正：test/sidecar-fixed.invariant.test.mjs；TLC：proofs/quire/SidecarFixed.tla + SidecarFixed.cfg（Inv、StopIsClean、StopLeadsToExit 全部通过）。
 
 ## 未覆盖
 - files.js write 的“检查—写临时文件—再检查—rename”之间存在 TOCTOU 窗口（同一工作区内另一进程把目录换成符号链接），未写并发测试。
