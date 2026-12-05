@@ -21,7 +21,19 @@ const FONT_ORDER = ['b', 'i', 'strike', 'condense', 'extend', 'outline', 'shadow
 const XF_ORDER = ['alignment', 'protection', 'extLst']
 
 // Strip a namespace prefix: workbooks written by some tools use x:row.
-const local = (n) => n.name?.replace(/^\w+:/, '')
+// Element names repeat (c, row, v, f): each is stripped once.
+const LOCAL = new Map()
+const local = (n) => {
+  const name = n.name
+  if (typeof name !== 'string') return name?.replace(/^\w+:/, '')
+  let l = LOCAL.get(name)
+  if (l === undefined) {
+    if (LOCAL.size > 4096) LOCAL.clear()
+    l = name.replace(/^\w+:/, '')
+    LOCAL.set(name, l)
+  }
+  return l
+}
 const kid = (n, name) => n?.kids?.find((k) => local(k) === name)
 const kids = (n, name) => (n?.kids ?? []).filter((k) => local(k) === name)
 
@@ -246,6 +258,7 @@ class Workbook {
     this.fonts = kids(kid(r, 'fonts'), 'font')
     this.fills = kids(kid(r, 'fills'), 'fill')
     this.borders = kids(kid(r, 'borders'), 'border')
+    this.derived = new Map()
     this.themeColors = this.loadTheme()
   }
 
@@ -376,8 +389,21 @@ class Workbook {
     this.pkg.touch(this.main)
   }
 
-  // derive returns a cellXfs index: base with props applied.
+  // derive returns a cellXfs index: base with props applied. Style lists
+  // only grow (add appends, nothing edits an entry in place), so the same
+  // base and props always come to the same index: it is remembered.
   derive (base, props) {
+    const memo = this.derived ?? (this.derived = new Map())
+    const key = `${base}|${JSON.stringify(props)}`
+    let id = memo.get(key)
+    if (id === undefined) {
+      id = this.deriveNew(base, props)
+      memo.set(key, id)
+    }
+    return id
+  }
+
+  deriveNew (base, props) {
     const sp = this.sp
     const xf = clone(this.xfs[base ?? 0] ?? this.xfs[0])
     delete xf.attrs.xfId
@@ -442,12 +468,23 @@ class Workbook {
   // add appends node to a style collection unless an identical one exists.
   add (coll, name, node, list) {
     const key = serializeNode(node).join('')
-    const at = list.findIndex((n) => serializeNode(n).join('') === key)
+    // The first index of each serialized entry, kept per list; entries are
+    // never changed in place, and appends below keep it current.
+    if (!this.addIndex) this.addIndex = new WeakMap()
+    let index = this.addIndex.get(list)
+    if (!index || index.n !== list.length) {
+      index = { first: new Map(), n: list.length }
+      list.forEach((n, i) => { const k = serializeNode(n).join(''); if (!index.first.has(k)) index.first.set(k, i) })
+      this.addIndex.set(list, index)
+    }
+    const at = index.first.has(key) ? index.first.get(key) : -1
     if (at >= 0) return at
     let c = kid(this.st, coll)
     if (!c) { c = el(this.sp + coll); insertOrdered(this.st, c, STYLE_ORDER.map((n) => this.sp + n)) }
     c.kids.push(node)
     list.push(node)
+    index.first.set(key, list.length - 1)
+    index.n = list.length
     c.attrs.count = String(list.length)
     this.pkg.touch(this.stylesPart)
     return list.length - 1
@@ -656,29 +693,50 @@ class Workbook {
       return values
     }
     const names = this.names()
+    const bounds = new Map()
+    // One set of functions for the whole recalculation (name lookup per
+    // sheet); only the position changes from cell to cell.
+    const has = (name) => !!sheetOf(name)
+    const cellFn = (name, r, c) => valueOf(sheetOf(name), r, c)
+    const boundsFn = (name) => {
+      // Cells are not added during a recalculation: one scan per sheet.
+      const sh = sheetOf(name)
+      let b = bounds.get(sh)
+      if (!b) { b = sh.bounds(); bounds.set(sh, b) }
+      return { ...b }
+    }
+    const nameFns = new Map()
+    const nameFn = (sh) => {
+      let fn = nameFns.get(sh)
+      if (!fn) {
+        fn = (n) => {
+          const u = String(n).toLowerCase()
+          const idx = this.sheets.indexOf(sh.info)
+          return (names.find((d) => d.name.toLowerCase() === u && d.sheet === idx) ?? names.find((d) => d.name.toLowerCase() === u && d.sheet === undefined))?.ref
+        }
+        nameFns.set(sh, fn)
+      }
+      return fn
+    }
     const env = (sh, r, c) => ({
       sheet: sh.info.name,
       at: { r, c },
-      name: (n) => {
-        const u = String(n).toLowerCase()
-        const idx = this.sheets.indexOf(sh.info)
-        return (names.find((d) => d.name.toLowerCase() === u && d.sheet === idx) ?? names.find((d) => d.name.toLowerCase() === u && d.sheet === undefined))?.ref
-      },
-      has: (name) => !!sheetOf(name),
-      cell: (name, r, c) => valueOf(sheetOf(name), r, c),
+      name: nameFn(sh),
+      has,
+      cell: cellFn,
       range: rangeOf,
-      bounds: (name) => sheetOf(name).bounds()
+      bounds: boundsFn
     })
     for (const sh of sheets.values()) {
       for (const [key, cell] of sh.cells) {
-        const [r, c] = key.split(',').map(Number)
+        const r = keyRow(key); const c = keyCol(key)
         const f = sh.formula(cell, r, c)
         if (f === undefined) continue
         let v
         try { v = valueOf(sh, r, c) } catch (e) {
           if (!(e instanceof Unsupported)) throw e
           unsupported++
-          if (wrote.has(`${sh.info.name}!${key}`)) sh.setCached(cell, undefined)
+          if (wrote.has(`${sh.info.name}!${r},${c}`)) sh.setCached(cell, undefined)
           continue
         }
         sh.setCached(cell, v)
@@ -706,6 +764,27 @@ class Workbook {
 
 // ------------------------------------------------------------- sheet
 
+// canonicalCol returns the column of ref when ref is exactly
+// cellName(row, column) for the row whose number reads rs, else 0.
+function canonicalCol (ref, rs) {
+  let i = 0
+  let c = 0
+  for (; i < 3 && i < ref.length; i++) {
+    const ch = ref.charCodeAt(i)
+    if (ch < 65 || ch > 90) break
+    c = c * 26 + ch - 64
+  }
+  if (!i || ref.length - i !== rs.length || !ref.endsWith(rs)) return 0
+  return c
+}
+
+// Sheet.cells is keyed by one number per cell, row * 32768 + column (a
+// reference has at most three column letters, ZZZ = 18278), so a lookup
+// builds no string.
+const cellKey = (r, c) => r * 32768 + c
+const keyRow = (k) => Math.floor(k / 32768)
+const keyCol = (k) => k % 32768
+
 class Sheet {
   constructor (wb, info) {
     this.wb = wb
@@ -722,14 +801,21 @@ class Sheet {
     let rn = 0
     for (const row of kids(this.data, 'row')) {
       rn = row.attrs.r ? +row.attrs.r : rn + 1
-      row.attrs.r = String(rn)
+      const rs = String(rn)
+      row.attrs.r = rs
       this.rows.set(rn, row)
       let cn = 0
       for (const c of kids(row, 'c')) {
-        const p = c.attrs.r ? parseCell(c.attrs.r) : { r: rn, c: cn + 1 }
-        cn = p.c
-        c.attrs.r = cellName(rn, cn)
-        this.cells.set(`${rn},${cn}`, c)
+        // Most refs are already what cellName would write (column letters
+        // and this row's number): read the column without a regex.
+        const known = c.attrs.r ? canonicalCol(c.attrs.r, rs) : 0
+        if (known) cn = known
+        else {
+          const p = c.attrs.r ? parseCell(c.attrs.r) : { r: rn, c: cn + 1 }
+          cn = p.c
+          c.attrs.r = cellName(rn, cn)
+        }
+        this.cells.set(cellKey(rn, cn), c)
       }
     }
     // Shared formula masters, by si.
@@ -737,18 +823,18 @@ class Sheet {
     for (const [key, c] of this.cells) {
       const f = kid(c, 'f')
       if (f && f.attrs.t === 'shared' && f.attrs.ref && textContent(f)) {
-        const [r, cc] = key.split(',').map(Number)
+        const r = keyRow(key); const cc = keyCol(key)
         this.shared.set(f.attrs.si, { r, c: cc, text: textContent(f) })
       }
     }
   }
 
-  cellAt (r, c) { return this.cells.get(`${r},${c}`) }
+  cellAt (r, c) { return this.cells.get(cellKey(r, c)) }
 
   bounds () {
     let r2 = 0; let c2 = 0
     for (const key of this.cells.keys()) {
-      const [r, c] = key.split(',').map(Number)
+      const r = keyRow(key); const c = keyCol(key)
       if (r > r2) r2 = r
       if (c > c2) c2 = c
     }
@@ -760,7 +846,7 @@ class Sheet {
     let r1 = Infinity; let c1 = Infinity; let r2 = 0; let c2 = 0
     for (const [key, c] of this.cells) {
       if (!c.kids.length && !c.attrs.s) continue
-      const [r, cc] = key.split(',').map(Number)
+      const r = keyRow(key); const cc = keyCol(key)
       r1 = Math.min(r1, r); c1 = Math.min(c1, cc); r2 = Math.max(r2, r); c2 = Math.max(c2, cc)
     }
     return r2 ? { r1, c1, r2, c2 } : undefined
@@ -802,7 +888,13 @@ class Sheet {
     let row = this.rows.get(r)
     if (!row) {
       row = el(this.p + 'row', { r: String(r) })
-      const after = [...this.rows.keys()].filter((k) => k > r).sort((a, b) => a - b)[0]
+      // The first existing row below r, if any; rows are usually added at
+      // the bottom, which the largest row number answers without a scan.
+      if (this.maxRow === undefined) { this.maxRow = -Infinity; for (const k of this.rows.keys()) if (k > this.maxRow) this.maxRow = k }
+      let after
+      if (r < this.maxRow) {
+        for (const k of this.rows.keys()) if (k > r && (after === undefined || k < after)) after = k
+      } else this.maxRow = r
       if (after === undefined) this.data.kids.push(row)
       else this.data.kids.splice(this.data.kids.indexOf(this.rows.get(after)), 0, row)
       this.rows.set(r, row)
@@ -818,11 +910,15 @@ class Sheet {
       // Inherit the row's or column's style, as Excel does when typing.
       const rs = row.attrs.customFormat === '1' ? row.attrs.s : this.colStyle(c)
       if (rs) cell.attrs.s = rs
-      const existing = kids(row, 'c')
-      const after = existing.find((x) => parseCell(x.attrs.r).c > c)
-      if (after) row.kids.splice(row.kids.indexOf(after), 0, cell)
+      // Before the first cell of the row to the right of c.
+      let at = -1
+      for (let i = 0; i < row.kids.length; i++) {
+        const x = row.kids[i]
+        if (local(x) === 'c' && parseCell(x.attrs.r).c > c) { at = i; break }
+      }
+      if (at >= 0) row.kids.splice(at, 0, cell)
       else row.kids.push(cell)
-      this.cells.set(`${r},${c}`, cell)
+      this.cells.set(cellKey(r, c), cell)
     }
     return cell
   }
@@ -845,7 +941,7 @@ class Sheet {
     for (const [key, c] of this.cells) {
       const f = kid(c, 'f')
       if (f && f.attrs.t === 'shared' && f.attrs.si === si) {
-        const [r, cc] = key.split(',').map(Number)
+        const r = keyRow(key); const cc = keyCol(key)
         const s = this.formula(c, r, cc)
         delete f.attrs.t; delete f.attrs.si; delete f.attrs.ref
         if (s !== undefined) f.kids = [text(s)]
@@ -898,7 +994,7 @@ class Sheet {
 
   clear (rg) {
     for (const [key, cell] of [...this.cells]) {
-      const [r, c] = key.split(',').map(Number)
+      const r = keyRow(key); const c = keyCol(key)
       if (r >= rg.r1 && r <= rg.r2 && c >= rg.c1 && c <= rg.c2) this.clearContent(cell)
     }
     this.wb.pkg.touch(this.part)
@@ -1435,7 +1531,7 @@ export function xlsxUiModel (buf) {
     let cut = false
     for (const [key, cell] of sh.cells) {
       if (total >= MAX_UI_CELLS) { cut = true; break }
-      const [r, c] = key.split(',').map(Number)
+      const r = keyRow(key); const c = keyCol(key)
       const xf = cell.attrs.s ? +cell.attrs.s : 0
       const f = sh.formula(cell, r, c)
       const v = sh.value(cell)
@@ -1449,7 +1545,7 @@ export function xlsxUiModel (buf) {
       else if (isErr(v)) input = v.error
       else if (typeof v === 'number') input = isDateFmt(styles[xf].fmt) ? shown : /%/.test(styles[xf].fmt.replace(/"[^"]*"/g, '')) ? `${+(v * 100).toPrecision(12)}%` : String(v)
       else input = String(v)
-      cells[key] = [shown, input, xf, typeof v === 'number' ? 1 : typeof v === 'boolean' || isErr(v) ? 2 : 0]
+      cells[`${r},${c}`] = [shown, input, xf, typeof v === 'number' ? 1 : typeof v === 'boolean' || isErr(v) ? 2 : 0]
       total++
       if (r > maxR) maxR = r
       if (c > maxC) maxC = c
@@ -1671,7 +1767,7 @@ export function editXlsxUi (buf, ops) {
           wb.setName(e.old, null, was)
         }
         wb.setName(e.name, e.ref, at, e.comment)
-        for (const x of wb.sheets) { try { const o = wb.sheet(x.name); for (const key of o.cells.keys()) wrote.add(`${x.name}!${key}`) } catch {} }
+        for (const x of wb.sheets) { try { const o = wb.sheet(x.name); for (const key of o.cells.keys()) wrote.add(`${x.name}!${keyRow(key)},${keyCol(key)}`) } catch {} }
         break
       }
       case 'name_delete': {
@@ -2454,7 +2550,7 @@ function dropCell (sh, r, c) {
   const cell = sh.cellAt(r, c)
   if (!cell) return undefined
   remove(sh.rows.get(r), cell)
-  sh.cells.delete(`${r},${c}`)
+  sh.cells.delete(cellKey(r, c))
   return cell
 }
 
@@ -2598,6 +2694,7 @@ function moveLines (wb, sh, axis, at, count, wrote) {
   if (axis === 'r') {
     const rows = [...sh.rows.entries()].sort((a, b) => a[0] - b[0])
     sh.rows = new Map()
+    sh.maxRow = undefined
     for (const [r, row] of rows) {
       const nr = moveIdx(r)
       if (nr === null) { remove(sh.data, row); continue }
@@ -2638,7 +2735,7 @@ function moveLines (wb, sh, axis, at, count, wrote) {
       const p = parseCell(c.attrs.r)
       const nc = axis === 'c' ? moveIdx(p.c) : p.c
       c.attrs.r = cellName(r, nc)
-      sh.cells.set(`${r},${nc}`, c)
+      sh.cells.set(cellKey(r, nc), c)
     }
     if (axis === 'c') row.kids.sort((x, y) => (local(x) === 'c' && local(y) === 'c' ? parseCell(x.attrs.r).c - parseCell(y.attrs.r).c : 0))
     delete row.attrs.spans
@@ -2656,7 +2753,7 @@ function moveLines (wb, sh, axis, at, count, wrote) {
       if (u !== t) { f.kids = [text(u)]; changed = true }
       if (f.attrs.ref && other === sh) { const r = moveRange(f.attrs.ref, axis, at, count); if (r) f.attrs.ref = r; else delete f.attrs.ref }
     }
-    if (changed) { wb.pkg.touch(other.part); for (const [key, c] of other.cells) if (kid(c, 'f')) wrote.add(`${s.name}!${key}`) }
+    if (changed) { wb.pkg.touch(other.part); for (const [key, c] of other.cells) if (kid(c, 'f')) wrote.add(`${s.name}!${keyRow(key)},${keyCol(key)}`) }
   }
   for (const dn of descendants(wb.wb.root, (n) => local(n) === 'definedName')) {
     const t = textContent(dn)

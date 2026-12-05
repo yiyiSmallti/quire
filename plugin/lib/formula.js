@@ -51,17 +51,22 @@ const TOKEN = new RegExp([
   /(?<name>[A-Za-z_\u00c0-\uffff][\w.\u00c0-\uffff]*)/,
   /(?<op><>|<=|>=|[-+*/^&=<>%(),:;{}])/
 ].map((r) => r.source).join('|'), 'y')
+// The same pattern with plain groups, numbered in KINDS order: reading the
+// kind off m[1..8] costs far less than building m.groups per token.
+const KINDS = ['ws', 'str', 'err', 'ref', 'num', 'fn', 'name', 'op']
+const TOKEN_FAST = new RegExp(TOKEN.source.replace(/\(\?<\w+>/g, '('), 'y')
 
 export function tokenize (src) {
   const out = []
-  TOKEN.lastIndex = 0
-  while (TOKEN.lastIndex < src.length) {
-    const at = TOKEN.lastIndex
-    const m = TOKEN.exec(src)
+  const re = TOKEN_FAST
+  re.lastIndex = 0
+  while (re.lastIndex < src.length) {
+    const at = re.lastIndex
+    const m = re.exec(src)
     if (!m || m.index !== at) throw new Unsupported(`cannot read formula at "${src.slice(at, at + 12)}"`)
-    const g = m.groups
-    const kind = Object.keys(g).find((k) => g[k] !== undefined)
-    out.push({ kind, text: m[0] })
+    let g = 1
+    while (m[g] === undefined) g++
+    out.push({ kind: KINDS[g - 1], text: m[0] })
   }
   return out
 }
@@ -164,28 +169,50 @@ export function evaluate (tree, env) {
   return v === null || v === undefined ? 0 : v
 }
 
-function resolveRef (text, env) {
+// What a reference's text says, worked out once per distinct text: the
+// sheet it names (undefined: the formula's own), and either a fixed range
+// or a whole-column or whole-row span that depends on the sheet's bounds.
+const REFS = new Map()
+function refOf (text) {
+  let ref = REFS.get(text)
+  if (ref) return ref
   const bang = text.lastIndexOf('!')
-  let sheet = env.sheet
+  let sheet
   let body = text
   if (bang >= 0) {
     sheet = text.slice(0, bang).replace(/^'|'$/g, '').replace(/''/g, "'")
     body = text.slice(bang + 1)
   }
   body = body.replace(/\$/g, '')
-  let rg
   if (/^[A-Za-z]{1,3}:[A-Za-z]{1,3}$/.test(body)) {
     const [a, b] = body.split(':')
-    const bd = env.bounds(sheet)
-    rg = { r1: 1, r2: Math.max(1, bd.r2), c1: Math.min(colNum(a), colNum(b)), c2: Math.max(colNum(a), colNum(b)) }
+    ref = { sheet, cols: { c1: Math.min(colNum(a), colNum(b)), c2: Math.max(colNum(a), colNum(b)) } }
   } else if (/^\d+:\d+$/.test(body)) {
     const [a, b] = body.split(':').map(Number)
+    ref = { sheet, rows: { r1: Math.min(a, b), r2: Math.max(a, b) } }
+  } else {
+    const rg = parseRange(body)
+    ref = { sheet, rg, single: !!rg && rg.r1 === rg.r2 && rg.c1 === rg.c2 && !body.includes(':') }
+  }
+  if (REFS.size >= 50000) REFS.clear()
+  REFS.set(text, ref)
+  return ref
+}
+
+function resolveRef (text, env) {
+  const ref = refOf(text)
+  const sheet = ref.sheet === undefined ? env.sheet : ref.sheet
+  let rg
+  if (ref.cols) {
     const bd = env.bounds(sheet)
-    rg = { r1: Math.min(a, b), r2: Math.max(a, b), c1: 1, c2: Math.max(1, bd.c2) }
-  } else rg = parseRange(body)
+    rg = { r1: 1, r2: Math.max(1, bd.r2), c1: ref.cols.c1, c2: ref.cols.c2 }
+  } else if (ref.rows) {
+    const bd = env.bounds(sheet)
+    rg = { r1: ref.rows.r1, r2: ref.rows.r2, c1: 1, c2: Math.max(1, bd.c2) }
+  } else rg = ref.rg
   if (!rg) return ERR('#REF!')
   if (!env.has(sheet)) return ERR('#REF!')
-  if (rg.r1 === rg.r2 && rg.c1 === rg.c2 && !body.includes(':')) return env.cell(sheet, rg.r1, rg.c1)
+  if (ref.single) return env.cell(sheet, rg.r1, rg.c1)
   if (env.range) return { range: true, values: env.range(sheet, rg) }
   const values = []
   for (let r = rg.r1; r <= rg.r2; r++) {
@@ -354,10 +381,24 @@ class ErrorValue extends Error { constructor (v) { super(v.error); this.value = 
 
 const guard = (f) => (...a) => { try { return f(...a) } catch (e) { if (e instanceof ErrorValue) return e.value; throw e } }
 
+// A criterion given as text only depends on that text: its test (and the
+// pattern a wildcard needs) is built once per distinct text.
+const CRITERIA = new Map()
 function criterion (c) {
   c = single(c)
   if (typeof c === 'number' || typeof c === 'boolean') return (v) => compare(v, c) === 0 && typeof v === typeof c
-  const m = /^(<>|<=|>=|=|<|>)?(.*)$/s.exec(String(c ?? ''))
+  const src = String(c ?? '')
+  let test = CRITERIA.get(src)
+  if (!test) {
+    test = textCriterion(src)
+    if (CRITERIA.size >= 10000) CRITERIA.clear()
+    CRITERIA.set(src, test)
+  }
+  return test
+}
+
+function textCriterion (src) {
+  const m = /^(<>|<=|>=|=|<|>)?(.*)$/s.exec(src)
   const op = m[1] ?? '='
   const raw = m[2]
   const n = raw !== '' && Number.isFinite(Number(raw)) ? Number(raw) : undefined
@@ -374,7 +415,17 @@ function criterion (c) {
   return test
 }
 
-const cmpOp = (op, c) => ({ '=': c === 0, '<>': c !== 0, '<': c < 0, '>': c > 0, '<=': c <= 0, '>=': c >= 0 }[op])
+const cmpOp = (op, c) => {
+  switch (op) {
+    case '=': return c === 0
+    case '<>': return c !== 0
+    case '<': return c < 0
+    case '>': return c > 0
+    case '<=': return c <= 0
+    case '>=': return c >= 0
+  }
+  return undefined
+}
 
 // Ranges read during one recalculation are shared, so their flat form
 // is kept with them; callers never change either.
