@@ -19,6 +19,9 @@ const host = rpcPeer(process.stdin, process.stdout, async (method, params) => {
         const result = await host.call('preview.register', { extensions: manifest.alcove.previews, url: preview.template })
         if (!result?.ok) throw new Error(`Preview registration refused: ${result?.reason ?? 'no reply'}`)
       } catch (err) {
+        // A stop while preview.register waits rejects the call as the channel
+        // closes: that is a normal shutdown, and stop() has already cleaned up.
+        if (stopped) return
         process.stderr.write(`quire sidecar: ${err.message}\n`)
         preview?.close()
         process.exitCode = 1

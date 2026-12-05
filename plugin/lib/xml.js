@@ -21,10 +21,20 @@ function decode (s) {
   return s.replace(/&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);/g, (m, e) => {
     if (e[0] === '#') {
       const n = e[1] === 'x' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10)
-      return Number.isFinite(n) ? String.fromCodePoint(n) : m
+      if (!Number.isFinite(n)) return m
+      if (n > 0x10ffff) throw new XmlError(`invalid character reference ${m}`)
+      return String.fromCodePoint(n)
     }
     return ENT[e] ?? m
   })
+}
+
+// isSpace is /\s/ for one UTF-16 code unit, without a regular expression
+// per character.
+function isSpace (c) {
+  if (c <= 32) return c === 32 || (c >= 9 && c <= 13)
+  if (c < 160) return false
+  return c === 160 || c === 0x1680 || (c >= 0x2000 && c <= 0x200a) || c === 0x2028 || c === 0x2029 || c === 0x202f || c === 0x205f || c === 0x3000 || c === 0xfeff
 }
 
 // parse returns { prolog, root } where prolog keeps the declaration and
@@ -68,6 +78,7 @@ export function parse (src) {
       i = end + 1
     } else if (src[lt + 1] === '/') {
       const end = src.indexOf('>', lt)
+      if (end < 0) throw new XmlError('unterminated closing tag')
       const name = src.slice(lt + 2, end).trim()
       const top = stack.pop()
       if (!top || top.name !== name) throw new XmlError(`mismatched closing tag </${name}>`)
@@ -78,16 +89,16 @@ export function parse (src) {
     } else {
       // Start tag: name, then attributes until > or />.
       let j = lt + 1
-      while (j < n && !/[\s/>]/.test(src[j])) j++
+      for (let ch = src.charCodeAt(j); j < n && ch !== 47 && ch !== 62 && !isSpace(ch); ch = src.charCodeAt(++j));
       const node = { name: src.slice(lt + 1, j), attrs: {}, kids: [] }
       for (;;) {
-        while (j < n && /\s/.test(src[j])) j++
+        while (j < n && isSpace(src.charCodeAt(j))) j++
         if (src[j] === '>' || src[j] === '/') break
         const eq = src.indexOf('=', j)
         if (eq < 0) throw new XmlError(`malformed attribute in <${node.name}>`)
         const an = src.slice(j, eq).trim()
         let k = eq + 1
-        while (/\s/.test(src[k])) k++
+        while (isSpace(src.charCodeAt(k))) k++
         const q = src[k]
         if (q !== '"' && q !== "'") throw new XmlError(`unquoted attribute ${an} in <${node.name}>`)
         const close = src.indexOf(q, k + 1)
@@ -97,6 +108,7 @@ export function parse (src) {
       }
       const selfClose = src[j] === '/'
       const end = src.indexOf('>', j)
+      if (end < 0) throw new XmlError(`unterminated tag <${node.name}>`)
       push(node)
       if (!selfClose) stack.push(node)
       else if (!stack.length && root !== node) root = node
@@ -122,8 +134,12 @@ const CONTROLS = /[\x00-\x08\x0E-\x1F\u{FFFE}\u{FFFF}]/gu
 const HALVES = /[\u{D800}-\u{DFFF}]/gu
 export const xmlSafe = (s) => s.replace(/[\x0B\x0C]/g, ' ').replace(CONTROLS, '').replace(HALVES, '\u{FFFD}')
 
-const escText = (s) => xmlSafe(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-const escAttr = (s) => xmlSafe(String(s)).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;').replace(/\r/g, '&#13;').replace(/\n/g, '&#10;').replace(/\t/g, '&#9;')
+// Most text and attribute values hold nothing to escape or drop; one scan
+// finds those and returns them as they are.
+const TEXT_SPECIAL = /[&<>\x00-\x08\x0B\x0C\x0E-\x1F\uD800-\uDFFF\uFFFE\uFFFF]/
+const ATTR_SPECIAL = /[&<"\t\n\r\x00-\x08\x0B\x0C\x0E-\x1F\uD800-\uDFFF\uFFFE\uFFFF]/
+const escText = (s) => typeof s === 'string' && !TEXT_SPECIAL.test(s) ? s : xmlSafe(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+const escAttr = (s) => { s = String(s); return !ATTR_SPECIAL.test(s) ? s : xmlSafe(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;').replace(/\r/g, '&#13;').replace(/\n/g, '&#10;').replace(/\t/g, '&#9;') }
 
 export function serializeNode (node, out = []) {
   if (node.text !== undefined) { out.push(escText(node.text)); return out }

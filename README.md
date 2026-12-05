@@ -4,7 +4,7 @@
 
 Quire 是 Alcove 的 Word（.docx）、Excel（.xlsx）和 PowerPoint（.pptx）文档插件：Agent 通过 MCP 读出带编号的内容、新建及修改文件，人通过独立的 Node 边车预览、编辑和标注。文档引擎只改请求指定的内容，保留其它样式、批注、图表和母版。
 
-插件为零运行时依赖的 Node ESM，要求 Node >=20、Alcove >=0.2.0。工具经 Alcove 的 MCP 配置交给 Index、pi 或 Codex；本仓库 e2e 验证真实 Index。不需要 dsh 或 Office 服务端。
+插件为零运行时依赖的 Node ESM，要求 Node >=20、Alcove >=0.1.7（0.1.6 之后第一个带插件 MCP 与 Node 边车预览的版本）。工具经 Alcove 的 MCP 配置交给 Index、pi 或 Codex；本仓库 e2e 验证真实 Index。不需要 dsh 或 Office 服务端。
 
 ## 打包与安装
 
