@@ -1,6 +1,6 @@
 {
   "name": "@precinct/quire",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Word、Excel 和 PowerPoint 文档引擎、MCP 工具与 Alcove 边车编辑预览",
   "keywords": [
     "office",
