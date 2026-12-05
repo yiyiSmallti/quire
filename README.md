@@ -13,7 +13,7 @@ cd plugin
 npm pack --ignore-scripts
 ```
 
-将生成的 `precinct-quire-0.2.0.tgz` 按 Alcove 插件安装流程安装；发布签名由外部发布流程提供。本次源码迁移不发布包。包内 `alcove.mcp.office` 启动 `lib/mcp.mjs`，`alcove.sidecar.node` 启动 `lib/sidecar.mjs`，`alcove.skillDirs` 提供 Office 使用说明。包不再包含 dsh bundle、Cordis patch 或客户端注入声明。
+将生成的 `precinct-quire-0.3.0.tgz` 按 Alcove 插件安装流程安装；正式版由 Dovetail 签名后上架 Alcove 市场。包内 `alcove.mcp.office` 启动 `lib/mcp.mjs`，`alcove.sidecar.node` 启动 `lib/sidecar.mjs`，`alcove.skillDirs` 提供 Office 使用说明。包不再包含 dsh bundle、Cordis patch 或客户端注入声明。
 
 ## Agent 工具
 
