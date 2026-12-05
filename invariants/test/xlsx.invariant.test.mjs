@@ -11,7 +11,7 @@ const R = 6
 const C = 5
 const cellRef = fc.record({ r: fc.integer({ min: 1, max: R }), c: fc.integer({ min: 1, max: C }) }).map(({ r, c }) => ({ r, c }))
 const refIn = cellRef.map(({ r, c }) => colName(c) + r)
-// 区间两端按左上、右下给出（反向区间的情况见 cex/xlsx.invariant-cex.test.mjs）。
+// 区间两端按左上、右下给出（反向区间的情况见 test/xlsx-fixed.invariant.test.mjs）。
 const rangeIn = fc.tuple(cellRef, cellRef).map(([a, b]) => `${colName(Math.min(a.c, b.c))}${Math.min(a.r, b.r)}:${colName(Math.max(a.c, b.c))}${Math.max(a.r, b.r)}`)
 const cellArb = fc.oneof(
   fc.integer({ min: -1000, max: 1000 }),
