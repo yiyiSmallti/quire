@@ -44,16 +44,21 @@ jobs:
           npm init -y >/dev/null
           deps=$(node -p 'Object.entries(require(process.argv[1]).dependencies || {}).map(([k, v]) => k + "@" + v).join(" ")' "$GITHUB_WORKSPACE/.deps/precinct-index/package.json")
           npm i --no-audit --no-fund @earendil-works/pi-ai@1.8.0 $deps
-          # The e2e reads the edited files back with python-docx and openpyxl, and
+          # The e2e reads the edited files back with python-docx and openpyxl
+          # (system packages: it runs python3 -I, which ignores user site), and
           # screenshots Chinese text.
-          python3 -m pip install --quiet --user python-docx openpyxl
-          sudo apt-get install -y --no-install-recommends fonts-noto-cjk >/dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends python3-docx python3-openpyxl fonts-noto-cjk >/dev/null
+          python3 -I -c 'import docx, openpyxl'
       - name: Index e2e (vanilla, web, alcove, engine)
         shell: bash
         env:
           QUIRE_E2E_INDEX_BIN: ${{ github.workspace }}/.deps/precinct-index/bin.js
           ALCOVE_RUNTIME_MODULES: ${{ runner.temp }}/modules/node_modules
         run: |
+          # The committed reports come from an earlier run; drop them so the
+          # uploaded report is only this run's.
+          rm -rf e2e/report
           export QUIRE_E2E_CHROME=$(command -v google-chrome)
           node e2e/run.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
