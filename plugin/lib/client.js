@@ -7647,8 +7647,6 @@
         this.push(op, { quiet: true })
       }
 
-      commitBox (n, b) { this.commitItem(n.dataset.k, b) }
-
       key (e) {
         if (this.crop) {
           if (e.key === 'Enter') { e.preventDefault(); this.endCrop(true) } else if (e.key === 'Escape') { e.preventDefault(); this.endCrop(false) }
