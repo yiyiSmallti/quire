@@ -23,9 +23,9 @@ npm run cex     # cex/*.invariant-cex.test.mjs：反例，预期失败
 | QX-5 | office_read 对损坏的 .docx 在有限时间内回错误 | tools.js → docx.js:701 → xml.js | 真实 MCP 子进程 | 已修复（反例测试转正） | test/xml-fixed.invariant.test.mjs | 曾：截断的 document.xml 让工具调用永不返回（C1） |
 | QZ-1 | `readZip(writeZip(E)) ≡ E`（顺序、重名、UTF-8 名、任意内容） | zip.js:26,66 | fast-check | 仅测试未证伪 | test/zip.invariant.test.mjs | — |
 | QZ-2 | crc32 与 zlib.crc32 一致 | zip.js:17 | fast-check | 仅测试未证伪 | 同上 | — |
-| QZ-3 | readZip 对任何输入要么返回要么抛 ZipError | zip.js:26-60 | 定点 | **反例** | cex/zip.invariant-cex.test.mjs | 中央目录偏移越界抛 RangeError（C3） |
-| QZ-4 | 解出的数据与中央目录的 CRC-32 一致 | zip.js:50-56 | 定点 | **反例** | 同上 | 从不核对 CRC（C4） |
-| QZ-5 | 解压大小受限 | zip.js:55 | 定点 | **反例** | 同上 | 203974 字节解出 209715200 字节（C5） |
+| QZ-3 | readZip 对任何输入要么返回要么抛 ZipError | zip.js:26-60 | 定点 | 已修复（反例测试转正） | test/zip-fixed.invariant.test.mjs | 曾：中央目录偏移越界抛 RangeError（C3） |
+| QZ-4 | 解出的数据与中央目录的 CRC-32 一致 | zip.js:50-56 | 定点 | 已修复（反例测试转正） | test/zip-fixed.invariant.test.mjs | 曾：从不核对 CRC（C4） |
+| QZ-5 | 解压大小受限 | zip.js:55 | 定点 | 已修复（反例测试转正） | test/zip-fixed.invariant.test.mjs | 曾：203974 字节解出 209715200 字节（C5） |
 | QF-1 | colName 与 colNum 在 1..18278（A..ZZZ）上互为逆映射 | formula.js:13,19 | 有限域穷举 | **已证明** | test/formula.invariant.test.mjs | — |
 | QF-2 | `parseCell(cellName(r,c)) = {r,c}`，`$` 不改变解析 | formula.js:25 | fast-check | 仅测试未证伪 | 同上 | — |
 | QF-3 | 引用全在 ≥1 范围内时 `shift(shift(f,dr,dc),-dr,-dc) = f` | formula.js:71 | fast-check | 仅测试未证伪 | 同上 | — |
@@ -79,14 +79,17 @@ npm run cex     # cex/*.invariant-cex.test.mjs：反例，预期失败
 ### C3 中央目录偏移越界抛 RangeError（QZ-3）— 影响：低
 - 输入：`writeZip([{name:'a.xml',data:'<a/>'}])` 后把 EOCD 的中央目录偏移改为 `文件长 + 100`。实际：`RangeError: The value of "offset" is out of range`。期望：ZipError。
 - 建议：每次 `readUInt*` 前检查边界，越界抛 ZipError。
+- **已修复**：中央目录与本地头的每次读取、文件名与条目数据的切片都先检查边界，越界抛 `ZipError`；inflate 自身的错误也包成 `ZipError`。测试转正：test/zip-fixed.invariant.test.mjs。
 
 ### C4 不核对 CRC-32（QZ-4）— 影响：中
 - 输入：`writeZip([{name:'a.xml',data:'<a>hello</a>'}])` 后把中央目录里记录的 CRC 翻转最低位（等价于内容与 CRC 不符）。实际：readZip 照常返回，不报错；对真正被篡改的内容同样如此，随后 edit 写回时按新内容计算出“正确”的 CRC，损坏被静默固化。期望：ZipError。
 - 建议：解出后比较 `crc32(data)` 与中央目录 CRC（与 usize）。
+- **已修复**：解出后核对长度等于中央目录的 usize、CRC-32 等于中央目录的 CRC（有 `zlib.crc32` 时用它，否则用本文件的 crc32），不符抛 `ZipError`。兼容性：CRC 或大小记录错误的 zip 以前能静默打开，现在报“damaged zip entry”。测试转正：同上。
 
 ### C5 解压不设上限（QZ-5）— 影响：中
 - 输入：`writeZip` 打包一个 200 MiB 全零的 `word/document.xml`，得 203974 字节。实际：`inflateRawSync` 解出 209715200 字节；files.js 只限制压缩后 100 MB 的读入。期望：按 usize 或总量上限拒绝。
 - 建议：`inflateRawSync(raw, { maxOutputLength: 限额 })`，并核对 usize。
+- **已修复**：`ZIP_LIMITS`（zip.js 导出）：单个条目解压后 ≤ 512 MiB（约等于 V8 字符串上限，更大的 XML 部件本来也无法解码）、全部条目合计 ≤ 1 GiB、解压后超过 10 MiB 的条目压缩比 ≤ 200:1；先按中央目录声明的 usize 检查，inflate 时 `maxOutputLength = usize`，不会解出多于声明的字节。普通 XML 压缩比在 5～30:1，图片等按原样存储，正常的大文档不受影响。测试转正：同上。
 
 ### C6 反向区间在删除无关行后变 #REF!（QS-3）— 影响：中
 - 输入：第 5 行 `=SUM(A3:A2)`（A1..A3 = 0,1,2），删第 1 行。

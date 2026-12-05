@@ -22,9 +22,33 @@ export function crc32 (buf) {
 
 export class ZipError extends Error {}
 
+const crcOf = typeof zlib.crc32 === 'function' ? (buf) => zlib.crc32(buf) >>> 0 : crc32
+
+// Limits on what an archive may expand to, so that a small crafted file (a
+// "zip bomb") cannot exhaust memory. They are far above real Office files:
+// a single XML part larger than MAX_ENTRY could not even be decoded into a
+// string, and ordinary XML compresses well below MAX_RATIO.
+export const ZIP_LIMITS = Object.freeze({
+  // Expanded size of one entry; also about V8's longest string.
+  MAX_ENTRY: 512 * 1024 * 1024,
+  // Expanded size of all entries together.
+  MAX_TOTAL: 1024 * 1024 * 1024,
+  // Expansion ratio (expanded : compressed), checked only for entries that
+  // expand beyond RATIO_GRACE, so small, highly repetitive parts still open.
+  MAX_RATIO: 200,
+  RATIO_GRACE: 10 * 1024 * 1024
+})
+
 // readZip returns the entries in archive order as [{ name, data }].
 export function readZip (input) {
   const buf = Buffer.isBuffer(input) ? input : Buffer.from(input)
+  // Every field read is bounds-checked, so a damaged or crafted archive is
+  // reported as a ZipError rather than a RangeError.
+  const need = (at, len) => {
+    if (!(at >= 0 && at + len <= buf.length)) throw new ZipError('damaged zip archive (a record points outside the file)')
+  }
+  const u16 = (at) => { need(at, 2); return buf.readUInt16LE(at) }
+  const u32 = (at) => { need(at, 4); return buf.readUInt32LE(at) }
   // The end-of-central-directory record sits in the last 64 KB + 22 bytes.
   let eocd = -1
   for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65557); i--) {
@@ -35,25 +59,43 @@ export function readZip (input) {
   let p = buf.readUInt32LE(eocd + 16)
   if (count === 0xffff || p === 0xffffffff) throw new ZipError('zip64 archives are not supported')
   const out = []
+  let total = 0
   for (let i = 0; i < count; i++) {
-    if (buf.readUInt32LE(p) !== 0x02014b50) throw new ZipError('damaged zip central directory')
-    const flags = buf.readUInt16LE(p + 8)
-    const method = buf.readUInt16LE(p + 10)
-    const csize = buf.readUInt32LE(p + 20)
-    const nameLen = buf.readUInt16LE(p + 28)
-    const extraLen = buf.readUInt16LE(p + 30)
-    const commentLen = buf.readUInt16LE(p + 32)
-    const local = buf.readUInt32LE(p + 42)
+    if (u32(p) !== 0x02014b50) throw new ZipError('damaged zip central directory')
+    const flags = u16(p + 8)
+    const method = u16(p + 10)
+    const crc = u32(p + 16)
+    const csize = u32(p + 20)
+    const usize = u32(p + 24)
+    const nameLen = u16(p + 28)
+    const extraLen = u16(p + 30)
+    const commentLen = u16(p + 32)
+    const local = u32(p + 42)
+    need(p + 46, nameLen)
     const name = buf.toString(flags & 0x800 ? 'utf8' : 'latin1', p + 46, p + 46 + nameLen)
     p += 46 + nameLen + extraLen + commentLen
     if (flags & 1) throw new ZipError(`"${name}" is encrypted: password-protected Office files cannot be opened`)
-    if (buf.readUInt32LE(local) !== 0x04034b50) throw new ZipError(`damaged zip entry "${name}"`)
-    const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28)
+    if (u32(local) !== 0x04034b50) throw new ZipError(`damaged zip entry "${name}"`)
+    const start = local + 30 + u16(local + 26) + u16(local + 28)
+    need(start, csize)
     const raw = buf.subarray(start, start + csize)
+    if (usize > ZIP_LIMITS.MAX_ENTRY || total + usize > ZIP_LIMITS.MAX_TOTAL ||
+        (usize > ZIP_LIMITS.RATIO_GRACE && usize > csize * ZIP_LIMITS.MAX_RATIO)) {
+      throw new ZipError(`"${name}" expands to ${usize} bytes from ${csize}: the file is too large or is a zip bomb`)
+    }
     let data
     if (method === 0) data = Buffer.from(raw)
-    else if (method === 8) data = zlib.inflateRawSync(raw)
-    else throw new ZipError(`"${name}" uses zip compression method ${method}, which is not supported`)
+    else if (method === 8) {
+      // Never inflate past the size the central directory declares.
+      try {
+        data = zlib.inflateRawSync(raw, { maxOutputLength: Math.max(usize, 1) })
+      } catch (e) {
+        throw new ZipError(`damaged zip entry "${name}" (${e.code === 'ERR_BUFFER_TOO_LARGE' ? 'larger than its recorded size' : e.message})`)
+      }
+    } else throw new ZipError(`"${name}" uses zip compression method ${method}, which is not supported`)
+    if (data.length !== usize) throw new ZipError(`damaged zip entry "${name}" (size ${data.length}, recorded ${usize})`)
+    if (crcOf(data) !== crc) throw new ZipError(`damaged zip entry "${name}" (CRC-32 mismatch)`)
+    total += usize
     if (name.endsWith('/')) continue
     out.push({ name, data })
   }
