@@ -1,0 +1,13 @@
+{
+  "name": "quire-invariants",
+  "private": true,
+  "type": "module",
+  "description": "隐式不变量的属性测试与反例（不随插件发布）",
+  "scripts": {
+    "test": "node --test --test-timeout=600000 'test/*.invariant.test.mjs'",
+    "cex": "node --test --test-timeout=600000 'cex/*.invariant-cex.test.mjs'"
+  },
+  "devDependencies": {
+    "fast-check": "^4.11.0"
+  }
+}
