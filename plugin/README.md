@@ -1,6 +1,6 @@
 # @precinct/quire
 
-Alcove >=0.2.0 的 Office 文档插件，Node >=20、零运行时依赖。MCP 工具保持原有名称和参数：`office_read`、`docx_create`、`docx_edit`、`xlsx_create`、`xlsx_edit`、`pptx_create`、`pptx_edit`、`office_preview`。
+Alcove >=0.1.7 的 Office 文档插件，Node >=20、零运行时依赖。MCP 工具保持原有名称和参数：`office_read`、`docx_create`、`docx_edit`、`xlsx_create`、`xlsx_edit`、`pptx_create`、`pptx_edit`、`office_preview`。
 
 工具只访问 `ALCOVE_WORKSPACE_DIR` 内的文件和图片；`ALCOVE_READ_ONLY=1` 拒绝写入。`office_read` 与 `office_preview` 标为只读工具。预览通过 `alcove-plugin/1` 宿主通道的 `file.preview` 打开。
 

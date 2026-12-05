@@ -1,5 +1,5 @@
-// 反例（会失败）：xlsx 读写路径。
-// 运行：cd invariants && node --test cex/xlsx.invariant-cex.test.mjs
+// 已修复的反例（C6、C7）：xlsx 读写路径。
+// 运行：cd invariants && node --test test/xlsx-fixed.invariant.test.mjs
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createXlsx, editXlsx, readXlsx } from '../../plugin/lib/xlsx.js'
@@ -11,7 +11,7 @@ test('QS-3 反向区间在删行后不变成 #REF!', () => {
   const rows = [[0], [1], [2], [0], [0, '', '=SUM(A3:A2)', '=SUM(A2:A3)']]
   const { buffer } = createXlsx([{ name: 'Main', rows }])
   const after = lastRow(editXlsx(buffer, [{ op: 'delete_rows', sheet: 'Main', at: 1, count: 1 }]).buffer)
-  // 实际：| 4 | 0 |  | =SUM(#REF!) → #REF! | =SUM(A1:A2) → 3 |
+  // 修复前：| 4 | 0 |  | =SUM(#REF!) → #REF! | =SUM(A1:A2) → 3 |
   assert.equal(after, '| 4 | 0 |  | =SUM(A2:A1) → 3 | =SUM(A1:A2) → 3 |')
 })
 

@@ -1,5 +1,6 @@
-// 反例（会失败）：plugin/lib/xml.js 的 parse 对截断的标签不终止，office_read 因此卡死。
-// 运行：cd invariants && node --test cex/xml.invariant-cex.test.mjs
+// 已修复的反例（C1、C2）：plugin/lib/xml.js 的 parse 曾对截断的标签不终止（office_read 因此卡死），
+// 曾对越界字符引用抛 RangeError。现在都抛 XmlError。
+// 运行：cd invariants && node --test test/xml-fixed.invariant.test.mjs
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { runIsolated, libUrl } from '../lib/util.mjs'

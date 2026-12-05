@@ -21,7 +21,9 @@ function decode (s) {
   return s.replace(/&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);/g, (m, e) => {
     if (e[0] === '#') {
       const n = e[1] === 'x' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10)
-      return Number.isFinite(n) ? String.fromCodePoint(n) : m
+      if (!Number.isFinite(n)) return m
+      if (n > 0x10ffff) throw new XmlError(`invalid character reference ${m}`)
+      return String.fromCodePoint(n)
     }
     return ENT[e] ?? m
   })
@@ -68,6 +70,7 @@ export function parse (src) {
       i = end + 1
     } else if (src[lt + 1] === '/') {
       const end = src.indexOf('>', lt)
+      if (end < 0) throw new XmlError('unterminated closing tag')
       const name = src.slice(lt + 2, end).trim()
       const top = stack.pop()
       if (!top || top.name !== name) throw new XmlError(`mismatched closing tag </${name}>`)
@@ -97,6 +100,7 @@ export function parse (src) {
       }
       const selfClose = src[j] === '/'
       const end = src.indexOf('>', j)
+      if (end < 0) throw new XmlError(`unterminated tag <${node.name}>`)
       push(node)
       if (!selfClose) stack.push(node)
       else if (!stack.length && root !== node) root = node

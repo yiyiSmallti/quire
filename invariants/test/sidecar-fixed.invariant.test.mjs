@@ -1,6 +1,6 @@
-// QL-7 反例：宿主正常停止（SIGTERM）恰好落在 preview.register 等待回答期间时，
-// 边车以退出码 1 结束并打印 "Host channel closed"，看起来像一次失败。
-// 期望：正常停止以 0 退出。TLC 在 proofs/quire/Sidecar.tla 的 StopIsClean 上给出同一路径。
+// QL-7 已修复的反例（C8）：宿主正常停止（SIGTERM）恰好落在 preview.register 等待回答期间时，
+// 边车曾以退出码 1 结束并打印 "Host channel closed"，看起来像一次失败。
+// 期望：正常停止以 0 退出。修复前的路径见 proofs/quire/Sidecar_cex.cfg，修复后的模型见 SidecarFixed.tla。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { startPeer } from '../lib/peer.mjs'

@@ -1,5 +1,5 @@
-// 反例（会失败）：readZip 对恶意/损坏的输入。
-// 运行：cd invariants && node --test cex/zip.invariant-cex.test.mjs
+// 已修复的反例（C3、C4、C5）：readZip 对恶意/损坏的输入。
+// 运行：cd invariants && node --test test/zip-fixed.invariant.test.mjs
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readZip, writeZip, ZipError } from '../../plugin/lib/zip.js'
